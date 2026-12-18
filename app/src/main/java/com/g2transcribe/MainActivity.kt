@@ -75,7 +75,7 @@ class MainActivity : AppCompatActivity() {
                 adapter.replaceAll(emptyList())
             }
         }
-        binding.statusText.text = TranscribeService.connectionStatus
+        binding.statusText.text = TranscribeService.statusLine()
         binding.restartButton.visibility =
             if (TranscribeService.connectionStatus.startsWith("音声")) View.VISIBLE else View.GONE
     }

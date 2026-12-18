@@ -18,6 +18,9 @@ local.properties
 # Large third-party AARs kept out of git (checked in locally for experiments)
 /app/libs/
 
+# haas-gguf binary, built by tools/build-haas-gguf.sh
+/app/src/main/jniLibs/
+
 # Claude Code (local dev tooling, design notes)
 .claude/
 CLAUDE.md

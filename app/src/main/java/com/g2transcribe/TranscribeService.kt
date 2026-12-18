@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
+import android.media.AudioDeviceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -45,6 +46,7 @@ class TranscribeService : LifecycleService() {
         private const val SCAN_TIMEOUT_MS = 10_000L
         private const val PCM_TIMEOUT_MS = 8_000L
         private const val RECONNECT_DELAY_MS = 1_500L
+        private const val SLOW_DELAY_SECONDS = 2.5f
         const val ACTION_SHUTDOWN = "com.g2transcribe.SHUTDOWN"
         const val ACTION_CLEAR_SESSION = "com.g2transcribe.CLEAR_SESSION"
 
@@ -52,6 +54,13 @@ class TranscribeService : LifecycleService() {
         @Volatile var latestText = ""
         @Volatile var lastTimestamp = ""
         @Volatile var needsCaseReset = false
+        // Extra status shown after the connection state; empty when there is nothing to say.
+        @Volatile private var micStatus = ""
+        @Volatile private var delayStatus = ""
+
+        /** Connection state plus mic and recognition delay, for the phone screen. */
+        fun statusLine(): String =
+            listOf(connectionStatus, micStatus, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
 
         val transcriptHistory: MutableList<TranscriptEntry> =
             Collections.synchronizedList(mutableListOf())
@@ -70,7 +79,10 @@ class TranscribeService : LifecycleService() {
     private lateinit var speech: SttEngine
     private lateinit var prefs: SharedPreferences
     private var phoneMic: PhoneMicSource? = null
+    private var externalMic: ExternalMicRouter? = null
+    // True when audio comes from the phone side (built-in or external mic), not the glasses.
     private var usePhoneMic = false
+    private var useExternalMic = false
     @Volatile private var modelDownloading = false
     private var scanSession: ScanSession? = null
     @Volatile private var connectAttempted = false
@@ -115,16 +127,28 @@ class TranscribeService : LifecycleService() {
             openLogFile()
         }
 
-        usePhoneMic = prefs.getString("mic_source", "g2") == "phone"
+        val micSource = prefs.getString("mic_source", "g2")
+        useExternalMic = micSource == "external"
+        usePhoneMic = useExternalMic || micSource == "phone"
+        micStatus = ""
+        delayStatus = ""
 
         speech = when (prefs.getString("stt_engine", "android")) {
             "mlkit"      -> MlKitGenAiSpeechEngine(applicationContext)
             "sensevoice" -> SenseVoiceSpeechEngine(applicationContext)
+            "haas"       -> HaasSpeechEngine(applicationContext)
             else         -> SpeechEngine(applicationContext)
         }
         speech.setListener(object : SttEngine.Listener {
             override fun onPartial(text: String, language: String) = onTranscription(text, false)
             override fun onFinal(text: String, language: String) = onTranscription(text, true)
+            override fun onDelay(seconds: Float) {
+                delayStatus = getString(
+                    if (seconds < SLOW_DELAY_SECONDS) R.string.status_delay else R.string.status_delay_slow,
+                    seconds,
+                )
+                uiUpdateCallback?.invoke(statusLine(), "", false)
+            }
         })
         speech.setModelStatusListener(object : SttEngine.ModelStatusListener {
             override fun onReady() {
@@ -136,20 +160,23 @@ class TranscribeService : LifecycleService() {
                 val pct = percent?.let { " $it%" } ?: ""
                 connectionStatus = "音声モデルDL中$pct"
                 updateNotification(connectionStatus)
-                uiUpdateCallback?.invoke(connectionStatus, "", false)
+                uiUpdateCallback?.invoke(statusLine(), "", false)
             }
             override fun onUnavailable(reason: String) {
                 modelDownloading = false
                 Log.w(TAG, "STT model unavailable: $reason")
                 connectionStatus = "音声エンジン使用不可: $reason"
                 updateNotification(connectionStatus)
-                uiUpdateCallback?.invoke(connectionStatus, "", false)
+                uiUpdateCallback?.invoke(statusLine(), "", false)
             }
         })
         speech.start()
 
-        if (usePhoneMic) {
-            phoneMic = PhoneMicSource { pcm -> speech.acceptAudio(pcm) }.also { it.start() }
+        if (useExternalMic) {
+            externalMic = ExternalMicRouter(applicationContext) { onExternalMicChanged(it) }
+                .also { it.start() }
+        } else if (usePhoneMic) {
+            startPhoneMic(null)
         }
 
         sdk = MentraBluetoothSdk.create(applicationContext, SdkCallback())
@@ -157,6 +184,19 @@ class TranscribeService : LifecycleService() {
         startScan()
 
         Log.d(TAG, "TranscribeService started")
+    }
+
+    private fun startPhoneMic(device: AudioDeviceInfo?) {
+        phoneMic?.stop()
+        phoneMic = PhoneMicSource(device) { pcm -> speech.acceptAudio(pcm) }.also { it.start() }
+    }
+
+    /** Switches to the external mic, or to the phone's own while none is connected. */
+    private fun onExternalMicChanged(device: AudioDeviceInfo?) {
+        startPhoneMic(device)
+        micStatus = if (device != null) getString(R.string.status_external_mic, device.productName)
+                    else getString(R.string.status_external_mic_missing)
+        uiUpdateCallback?.invoke(statusLine(), "", false)
     }
 
     private fun startScan() {
@@ -201,6 +241,8 @@ class TranscribeService : LifecycleService() {
         try { unregisterReceiver(btStateReceiver) } catch (e: Exception) { Log.w(TAG, "unregister: ${e.message}") }
         try { scanSession?.stop() } catch (e: Exception) { Log.w(TAG, "scan stop: ${e.message}") }
         try { sdk.close() } catch (e: Exception) { Log.w(TAG, "sdk close: ${e.message}") }
+        externalMic?.stop()
+        externalMic = null
         phoneMic?.stop()
         phoneMic = null
         speech.stop()
@@ -247,7 +289,7 @@ class TranscribeService : LifecycleService() {
             needsCaseReset = true
             connectionStatus = getString(R.string.status_needs_reset)
             try { sdk.displayText("ケースで開け直して") } catch (_: Exception) {}
-            uiUpdateCallback?.invoke(connectionStatus, "", false)
+            uiUpdateCallback?.invoke(statusLine(), "", false)
             updateNotification(getString(R.string.notif_needs_reset))
         }
     }
@@ -344,7 +386,7 @@ class TranscribeService : LifecycleService() {
         watchdog.removeCallbacks(displayClearRunnable)
         try { sdk.clearDisplay() } catch (_: Exception) {}
         clearTranscriptCallback?.invoke()
-        uiUpdateCallback?.invoke(connectionStatus, "", false)
+        uiUpdateCallback?.invoke(statusLine(), "", false)
     }
 
     private fun onTranscription(text: String, isFinal: Boolean) {
@@ -373,7 +415,7 @@ class TranscribeService : LifecycleService() {
         if (isFinal) {
             writeLog(lastTimestamp, text)
         }
-        uiUpdateCallback?.invoke(connectionStatus, text, startsNew)
+        uiUpdateCallback?.invoke(statusLine(), text, startsNew)
     }
 
     private fun onConnectionState(state: String) {
@@ -384,7 +426,7 @@ class TranscribeService : LifecycleService() {
             "BT_OFF"     -> getString(R.string.status_bt_off)
             else         -> getString(R.string.status_disconnected)
         }
-        connectionStatus = if (usePhoneMic && state == "CONNECTED")
+        connectionStatus = if (usePhoneMic && !useExternalMic && state == "CONNECTED")
             base + getString(R.string.status_phone_mic_suffix)
         else base
         Log.d(TAG, "Connection: $connectionStatus")
@@ -395,7 +437,7 @@ class TranscribeService : LifecycleService() {
                 else        -> getString(R.string.notif_connecting)
             }
         )
-        uiUpdateCallback?.invoke(connectionStatus, "", false)
+        uiUpdateCallback?.invoke(statusLine(), "", false)
     }
 
     // ---- Log file ----

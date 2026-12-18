@@ -143,7 +143,8 @@ object SenseVoiceModelManager {
         }
     }
 
-    private fun downloadTo(
+    /** Also used by [HaasModelManager]. */
+    internal fun downloadTo(
         url: String,
         target: File,
         label: String,

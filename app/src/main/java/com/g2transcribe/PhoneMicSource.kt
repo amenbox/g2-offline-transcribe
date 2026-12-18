@@ -1,6 +1,7 @@
 package com.g2transcribe
 
 import android.annotation.SuppressLint
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -11,8 +12,13 @@ import android.util.Log
  * VOICE_RECOGNITION source — includes wired/BLE headsets) and hands 16 kHz mono
  * 16-bit chunks to the caller. Format matches SpeechEngine's pipe expectation
  * so the STT engine can be swapped in transparently.
+ *
+ * With [preferredDevice] set, records from that mic instead.
  */
-class PhoneMicSource(private val onPcm: (ByteArray) -> Unit) {
+class PhoneMicSource(
+    private val preferredDevice: AudioDeviceInfo? = null,
+    private val onPcm: (ByteArray) -> Unit,
+) {
 
     @Volatile private var running = false
     private var thread: Thread? = null
@@ -37,6 +43,9 @@ class PhoneMicSource(private val onPcm: (ByteArray) -> Unit) {
             rec.release()
             return
         }
+        if (preferredDevice != null && !rec.setPreferredDevice(preferredDevice)) {
+            Log.w(TAG, "setPreferredDevice refused: ${preferredDevice.productName}")
+        }
         recorder = rec
         running = true
         rec.startRecording()
@@ -44,6 +53,10 @@ class PhoneMicSource(private val onPcm: (ByteArray) -> Unit) {
             val buf = ByteArray(CHUNK_BYTES)
             while (running) {
                 val n = rec.read(buf, 0, buf.size)
+                if (n == AudioRecord.ERROR_DEAD_OBJECT) {
+                    Log.w(TAG, "recorder died")
+                    break
+                }
                 if (n <= 0) continue
                 val out = if (n == buf.size) buf.copyOf() else buf.copyOf(n)
                 onPcm(out)

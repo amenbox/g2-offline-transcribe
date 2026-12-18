@@ -75,6 +75,14 @@ curl -L -o app/libs/sherpa-onnx-1.13.4.aar \
   https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.4/sherpa-onnx-1.13.4.aar
 ```
 
+Haas エンジンを使うには、さらに `haas-gguf` の Android 用バイナリが必要です（Android NDK、CMake、Ninja を使用）。無い場合、設定画面に Haas は表示されません：
+
+```bash
+ANDROID_NDK_HOME=/path/to/ndk tools/build-haas-gguf.sh
+```
+
+`./gradlew assembleDebug -Ptrial` でビルドすると、通常版と並べて入れられる「試験版」になります。G2 に同時接続できるのは片方だけです。GitHub Actions の「Trial APK」でも同じものを作れます。
+
 ## 音声認識エンジン
 
 設定画面から切り替え：
@@ -84,8 +92,9 @@ curl -L -o app/libs/sherpa-onnx-1.13.4.aar \
 | 標準（Pixel オフライン） | 不要 | 既定。Android `SpeechRecognizer` のオンデバイス経路（SODA） |
 | ML Kit GenAI | 不要（初回のみモデル DL） | Pixel 10 限定。on-device Gemini ベース |
 | SenseVoice | 不要（初回のみモデル DL） | sherpa-onnx + SenseVoice-Small int8。約 230MB のモデルを設定画面から DL |
+| Haas-ja-v1.5（試験版） | 不要（初回のみモデル DL） | Third Intelligence の日本語専用モデル。約 344MB を設定画面から DL。i8mm 対応 CPU の端末のみ表示 |
 
-いずれも完全オフラインで動作します。SenseVoice / ML Kit のモデルは初回のみ HTTPS でダウンロードします（設定画面のボタンから開始）。
+いずれも完全オフラインで動作します。SenseVoice / ML Kit / Haas のモデルは初回のみ HTTPS でダウンロードします（設定画面のボタンから開始）。
 
 ## マイク音源
 
@@ -95,6 +104,7 @@ curl -L -o app/libs/sherpa-onnx-1.13.4.aar \
 |---|---|
 | G2 グラス内蔵マイク | 既定。BLE 経由で G2 の DSP 処理済み音声を受け取る |
 | スマホ本体マイク | Pixel 側のマイク（`VOICE_RECOGNITION` ソース）で拾う。G2 は表示専用として使う |
+| 外部マイク | Bluetooth / USB でスマホにつないだ Jabra などで拾う。見つからない間は本体マイクに切り替わる。Bluetooth の場合、使用中は通話と同じ接続になる |
 
 ## 設計メモ
 
@@ -110,6 +120,7 @@ MIT License — [LICENSE](LICENSE) を参照。
 ### 利用しているサードパーティ
 
 - [Mentra Bluetooth SDK](https://github.com/Mentra-Community/MentraOS)（MIT License, © Mentra Community）
+- [Haas-ASR / Haas-ja-v1.5](https://github.com/third-intelligence/Haas-ASR)（Apache-2.0, Third Intelligence）と [ggml](https://github.com/ggml-org/ggml)（MIT License）
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）と [SenseVoice-Small モデル](https://github.com/FunAudioLLM/SenseVoice)
 - Google ML Kit GenAI Speech Recognition
 - AndroidX / Kotlin / OkHttp / Gson / Apache Commons Compress 他、各々のオープンソースライセンス

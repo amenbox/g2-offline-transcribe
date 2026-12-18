@@ -9,6 +9,8 @@ interface SttEngine {
     interface Listener {
         fun onPartial(text: String, language: String)
         fun onFinal(text: String, language: String)
+        /** How far recognition is behind the audio, for engines that measure it. */
+        fun onDelay(seconds: Float) {}
     }
 
     /** Lifecycle of the underlying model (download/availability). Optional. */

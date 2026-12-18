@@ -31,6 +31,12 @@
     <string name="pref_stt_engine_android">標準（Pixel オフライン）</string>
     <string name="pref_stt_engine_mlkit">ML Kit GenAI（Pixel 10・オフライン）</string>
     <string name="pref_stt_engine_sensevoice">SenseVoice（完全オフライン・要モデルDL）</string>
+    <string name="pref_stt_engine_haas">Haas-ja-v1.5（完全オフライン・要モデルDL・試験版）</string>
+    <string name="pref_haas_model">Haas モデル</string>
+    <string name="pref_haas_model_summary">Haas を使うには約 344MB のモデルをダウンロードする必要があります。Wi-Fi 推奨。</string>
+    <string name="pref_haas_download">Haas モデルをダウンロード</string>
+    <string name="status_delay">字幕の遅れ %1$.1f秒</string>
+    <string name="status_delay_slow">字幕の遅れ %1$.1f秒（認識が追いついていません）</string>
     <string name="pref_sensevoice_model">SenseVoice モデル</string>
     <string name="pref_sensevoice_model_summary">SenseVoice を使うには約 230MB のモデルをダウンロードする必要があります。Wi-Fi 推奨。</string>
     <string name="pref_sensevoice_status_present">ダウンロード済み（%1$d MB）</string>
@@ -46,7 +52,10 @@
     <string name="pref_mic_source">マイク音源</string>
     <string name="pref_mic_source_g2">G2 グラス内蔵マイク</string>
     <string name="pref_mic_source_phone">スマホ本体マイク</string>
-    <string name="pref_mic_source_summary">「スマホ本体マイク」を選ぶと G2 は表示専用になり、音声はスマホから取得します。</string>
+    <string name="pref_mic_source_external">外部マイク（Jabraなど・Bluetooth / USB）</string>
+    <string name="pref_mic_source_summary">G2 以外を選ぶと G2 は表示専用になります。外部マイクが見つからない間は本体マイクで拾います。</string>
+    <string name="status_external_mic">集音: %1$s</string>
+    <string name="status_external_mic_missing">集音: 本体マイク（外部マイク未接続）</string>
     <string name="status_phone_mic_suffix"> (本体マイク)</string>
     <string name="restart_app">アプリを再起動</string>
     <string name="engine_switch_title">エンジン切替</string>
