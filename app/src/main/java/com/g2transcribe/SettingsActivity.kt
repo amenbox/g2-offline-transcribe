@@ -28,13 +28,15 @@ class SettingsActivity : AppCompatActivity() {
     private var needsRestart = false
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "stt_engine" || key == "mic_source") needsRestart = true
+        if (key == HaasModelManager.PREF_MODEL || key == HaasTuning.PREF_SPEED) markRestartIfHaas()
     }
     private var senseVoiceStatusView: TextView? = null
     private var senseVoiceButton: Button? = null
     @Volatile private var senseVoiceDownloading = false
     private var haasStatusView: TextView? = null
     private var haasButton: Button? = null
-    @Volatile private var haasDownloading = false
+    private var haasMeasureButton: Button? = null
+    private var haasBusy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -217,7 +219,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         layout.addView(senseVoiceButton)
 
-        if (HaasModelManager.isSupported(this)) addHaasModelSection(layout)
+        if (HaasModelManager.isSupported(this)) addHaasSection(layout)
 
         // ScrollView wrap so bottom controls stay reachable as engine sections grow.
         val scroll = ScrollView(this).apply { addView(layout) }
@@ -225,7 +227,15 @@ class SettingsActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (senseVoiceDownloading || haasDownloading) {
+                if (haasBusy) {
+                    AlertDialog.Builder(this@SettingsActivity)
+                        .setTitle(R.string.pref_haas_leave_title)
+                        .setMessage(R.string.pref_haas_leave_message)
+                        .setPositiveButton(R.string.pref_haas_leave_stay, null)
+                        .setNegativeButton(R.string.pref_sensevoice_dl_leave_cancel) { _, _ -> finish() }
+                        .setCancelable(false)
+                        .show()
+                } else if (senseVoiceDownloading) {
                     // Leaving mid-download would kill the coroutine, leaving
                     // partial files. Give the user an explicit choice; if they
                     // still leave, the next launch will clean up via the
@@ -336,85 +346,169 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    // ---- Haas model management ----
+    // ---- Haas model and speed ----
 
-    private fun addHaasModelSection(layout: LinearLayout) {
-        layout.addView(TextView(this).apply {
-            text = getString(R.string.pref_haas_model)
-            textSize = 16f
-            setTextColor(0xFFFFFFFF.toInt())
-            setPadding(0, 48, 0, 8)
-        })
-        layout.addView(TextView(this).apply {
-            text = getString(R.string.pref_haas_model_summary)
-            textSize = 12f
-            setTextColor(0xFF888888.toInt())
-            setPadding(0, 0, 0, 8)
-        })
+    private fun addHaasSection(layout: LinearLayout) {
+        layout.addView(sectionTitle(R.string.pref_haas_model))
+        layout.addView(sectionHint(R.string.pref_haas_model_summary))
+        layout.addView(choiceGroup(
+            HaasModelManager.PREF_MODEL, HaasModelManager.selected(this).id,
+            listOf(
+                HaasModelManager.Model.Q8.id to getString(R.string.pref_haas_model_q8),
+                HaasModelManager.Model.Q4.id to getString(R.string.pref_haas_model_q4),
+            ),
+        ) { refreshHaasSection() })
         haasStatusView = TextView(this).apply {
             textSize = 13f
             setTextColor(0xFFAAAAAA.toInt())
             setPadding(0, 0, 0, 8)
         }
         layout.addView(haasStatusView)
-        haasButton = Button(this).apply {
-            setTextColor(0xFFFFFFFF.toInt())
-            setBackgroundColor(0xFF1F3D5C.toInt())
-            setOnClickListener { startHaasDownload() }
-        }
+        haasButton = actionButton { startHaasDownload() }
         layout.addView(haasButton)
+
+        layout.addView(sectionTitle(R.string.pref_haas_speed))
+        layout.addView(choiceGroup(
+            HaasTuning.PREF_SPEED, HaasTuning.speed(this).id,
+            listOf(
+                HaasTuning.Speed.FAST.id to getString(R.string.pref_haas_speed_fast),
+                HaasTuning.Speed.ACCURATE.id to getString(R.string.pref_haas_speed_accurate),
+            ),
+        ) {})
+        layout.addView(sectionHint(R.string.pref_haas_measure_summary))
+        haasMeasureButton = actionButton { startHaasMeasurement() }
+        layout.addView(haasMeasureButton)
         refreshHaasSection()
+    }
+
+    private fun sectionTitle(textRes: Int) = TextView(this).apply {
+        text = getString(textRes)
+        textSize = 16f
+        setTextColor(0xFFFFFFFF.toInt())
+        setPadding(0, 48, 0, 8)
+    }
+
+    private fun sectionHint(textRes: Int) = TextView(this).apply {
+        text = getString(textRes)
+        textSize = 12f
+        setTextColor(0xFF888888.toInt())
+        setPadding(0, 0, 0, 8)
+    }
+
+    private fun actionButton(onClick: () -> Unit) = Button(this).apply {
+        setTextColor(0xFFFFFFFF.toInt())
+        setBackgroundColor(0xFF1F3D5C.toInt())
+        setOnClickListener { onClick() }
+    }
+
+    private fun choiceGroup(
+        prefKey: String,
+        current: String,
+        options: List<Pair<String, String>>,
+        onChanged: () -> Unit,
+    ) = RadioGroup(this).apply {
+        orientation = RadioGroup.VERTICAL
+        options.forEach { (value, label) ->
+            addView(RadioButton(this@SettingsActivity).apply {
+                id = "$prefKey/$value".hashCode()
+                text = label
+                setTextColor(0xFFFFFFFF.toInt())
+                tag = value
+                isChecked = (value == current)
+            })
+        }
+        setOnCheckedChangeListener { group, checkedId ->
+            val value = group.findViewById<RadioButton>(checkedId)?.tag as? String
+            if (value != null) {
+                PreferenceManager.getDefaultSharedPreferences(this@SettingsActivity)
+                    .edit().putString(prefKey, value).apply()
+                onChanged()
+            }
+        }
     }
 
     private fun refreshHaasSection() {
         val present = HaasModelManager.isPresent(this)
         haasStatusView?.text = if (present) {
-            getString(R.string.pref_sensevoice_status_present, HaasModelManager.totalSizeBytes(this) / 1_048_576)
+            val mb = HaasModelManager.modelFile(this).length() / 1_048_576
+            getString(R.string.pref_sensevoice_status_present, mb)
         } else {
             getString(R.string.pref_sensevoice_status_absent)
         }
+        // The buttons show progress while a job runs; leave them alone until it ends.
+        if (haasBusy) return
+        haasButton?.isEnabled = true
         haasButton?.text = getString(
             if (present) R.string.pref_sensevoice_redownload else R.string.pref_haas_download
         )
+        haasMeasureButton?.isEnabled = present
+        haasMeasureButton?.text = getString(R.string.pref_haas_measure)
     }
 
     private fun startHaasDownload() {
         val button = haasButton ?: return
+        val model = HaasModelManager.selected(this)
         button.isEnabled = false
         button.text = getString(R.string.pref_sensevoice_downloading)
-        haasDownloading = true
+        haasMeasureButton?.isEnabled = false
+        haasBusy = true
         lifecycleScope.launch {
             val result = try {
-                HaasModelManager.download(
-                    this@SettingsActivity,
-                    object : SenseVoiceModelManager.ProgressListener {
-                        override fun onProgress(message: String, bytesDownloaded: Long, totalBytes: Long) {
-                            val mb = bytesDownloaded / 1_048_576
-                            val text = if (totalBytes > 0) "$message ${mb}/${totalBytes / 1_048_576}MB"
-                                       else "$message ${mb}MB"
-                            runOnUiThread { button.text = text }
-                        }
-                    },
-                )
+                HaasModelManager.download(this@SettingsActivity, model) { done, total ->
+                    runOnUiThread { button.text = "${model.id} ${done shr 20}/${total shr 20}MB" }
+                }
             } finally {
-                haasDownloading = false
+                haasBusy = false
             }
-            button.isEnabled = true
             refreshHaasSection()
             when (result) {
-                is SenseVoiceModelManager.Result.Success -> {
-                    val engine = PreferenceManager.getDefaultSharedPreferences(this@SettingsActivity)
-                        .getString("stt_engine", DEFAULT_ENGINE)
-                    if (engine == "haas") needsRestart = true
-                }
+                is SenseVoiceModelManager.Result.Success -> markRestartIfHaas()
                 is SenseVoiceModelManager.Result.Failure ->
-                    AlertDialog.Builder(this@SettingsActivity)
-                        .setTitle(R.string.pref_sensevoice_download_failed)
-                        .setMessage(result.message)
-                        .setPositiveButton(R.string.dialog_close, null)
-                        .show()
+                    showMessage(R.string.pref_sensevoice_download_failed, result.message)
             }
         }
+    }
+
+    private fun startHaasMeasurement() {
+        val button = haasMeasureButton ?: return
+        button.isEnabled = false
+        haasButton?.isEnabled = false
+        haasBusy = true
+        lifecycleScope.launch {
+            val results = try {
+                HaasTuning.measure(this@SettingsActivity) { threads ->
+                    runOnUiThread { button.text = getString(R.string.pref_haas_measuring, threads) }
+                }
+            } finally {
+                haasBusy = false
+            }
+            refreshHaasSection()
+            val best = results.maxByOrNull { it.timesRealTime }
+            if (best == null) {
+                showMessage(R.string.pref_haas_measure, getString(R.string.pref_haas_measure_failed))
+            } else {
+                markRestartIfHaas()
+                val lines = results.joinToString("\n") {
+                    getString(R.string.pref_haas_measure_line, it.threads, it.timesRealTime) +
+                        if (it == best) " ←" else ""
+                }
+                showMessage(R.string.pref_haas_measure_done, lines)
+            }
+        }
+    }
+
+    private fun markRestartIfHaas() {
+        val engine = PreferenceManager.getDefaultSharedPreferences(this)
+            .getString("stt_engine", DEFAULT_ENGINE)
+        if (engine == "haas") needsRestart = true
+    }
+
+    private fun showMessage(titleRes: Int, message: String) {
+        AlertDialog.Builder(this)
+            .setTitle(titleRes)
+            .setMessage(message)
+            .setPositiveButton(R.string.dialog_close, null)
+            .show()
     }
 
     private fun isPixel10(): Boolean {

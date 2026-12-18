@@ -7,7 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Japanese ASR powered by Third Intelligence's Haas-ja-v1.5 (GGUF, q4_k), run by the
+ * Japanese ASR powered by Third Intelligence's Haas-ja-v1.5 (GGUF), run by the
  * official `haas-gguf` binary as a child process (see [HaasLiveProcess]).
  *
  * Uses the "draft" live method: the phrase in progress is re-read as a whole and shown as
@@ -42,7 +42,7 @@ class HaasSpeechEngine(private val context: Context) : SttEngine {
     private fun runWithRestart() {
         while (running) {
             val startedAt = System.currentTimeMillis()
-            val session = HaasLiveProcess(command(), callback)
+            val session = newSession()
             live = session
             if (!running) return
             try {
@@ -60,17 +60,23 @@ class HaasSpeechEngine(private val context: Context) : SttEngine {
         }
     }
 
-    private fun command() = listOf(
-        HaasModelManager.binary(context).absolutePath,
-        "-m", HaasModelManager.modelFile(context).absolutePath,
-        "--backend", "cpu",
-        // The default is every core; the small ones would only slow the big ones down.
-        "--threads", "4",
-        "--live-stdin", "--method", "draft",
-        // Shorter than the defaults (1.0 / 14): captions should settle quickly, fit on the
-        // glasses, and keep each draft re-read cheap.
-        "--pause", "0.6", "--max-phrase", "8",
-    )
+    private fun newSession(): HaasLiveProcess {
+        val model = HaasModelManager.selected(context)
+        val speed = HaasTuning.speed(context)
+        return HaasLiveProcess(
+            command = listOf(
+                HaasModelManager.binary(context).absolutePath,
+                "-m", HaasModelManager.modelFile(context, model).absolutePath,
+                "--backend", "cpu",
+                "--threads", HaasTuning.threads(context, model).toString(),
+                "--live-stdin", "--method", "draft",
+                "--pause", speed.pauseSeconds, "--max-phrase", speed.maxPhraseSeconds,
+            ),
+            // Added to haas-gguf by tools/build-haas-gguf.sh.
+            environment = mapOf("HAAS_READ_INTERVAL" to speed.draftIntervalSeconds),
+            callback = callback,
+        )
+    }
 
     private val callback = object : HaasLiveProcess.Callback {
         private var worstDelay = 0f

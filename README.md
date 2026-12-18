@@ -92,7 +92,7 @@ ANDROID_NDK_HOME=/path/to/ndk tools/build-haas-gguf.sh
 | 標準（Pixel オフライン） | 不要 | 既定。Android `SpeechRecognizer` のオンデバイス経路（SODA） |
 | ML Kit GenAI | 不要（初回のみモデル DL） | Pixel 10 限定。on-device Gemini ベース |
 | SenseVoice | 不要（初回のみモデル DL） | sherpa-onnx + SenseVoice-Small int8。約 230MB のモデルを設定画面から DL |
-| Haas-ja-v1.5（試験版） | 不要（初回のみモデル DL） | Third Intelligence の日本語専用モデル。約 344MB を設定画面から DL。i8mm 対応 CPU の端末のみ表示 |
+| Haas-ja-v1.5（試験版） | 不要（初回のみモデル DL） | Third Intelligence の日本語専用モデル。634MB 版か 344MB 版を設定画面から DL。i8mm 対応 CPU の端末のみ表示 |
 
 いずれも完全オフラインで動作します。SenseVoice / ML Kit / Haas のモデルは初回のみ HTTPS でダウンロードします（設定画面のボタンから開始）。
 

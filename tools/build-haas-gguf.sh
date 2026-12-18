@@ -16,7 +16,12 @@ if [ ! -d "$work/src/.git" ]; then
     git -C "$work/src" remote add origin https://github.com/third-intelligence/Haas-ASR
 fi
 git -C "$work/src" fetch -q --depth 1 origin "$HAAS_COMMIT"
-git -C "$work/src" checkout -q FETCH_HEAD
+git -C "$work/src" checkout -q -f FETCH_HEAD
+
+# Let the app choose how often a draft is re-read (upstream: a fixed 0.25 s).
+main="$work/src/ondevice/gguf/src/main.cpp"
+sed -i 's/open_stream, phrases, live::kDefaultReadInterval,/open_stream, phrases, std::getenv("HAAS_READ_INTERVAL") ? std::atof(std::getenv("HAAS_READ_INTERVAL")) : live::kDefaultReadInterval,/' "$main"
+grep -q HAAS_READ_INTERVAL "$main" || { echo "could not patch $main" >&2; exit 1; }
 
 # The CPU features here must match HaasModelManager.isSupported.
 cmake -S "$work/src/ondevice/gguf" -B "$work/build" -G Ninja \

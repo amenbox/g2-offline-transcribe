@@ -24,7 +24,20 @@ android {
         }
     }
 
+    signingConfigs {
+        // Public key for trial builds only, so that a new trial installs over the last one.
+        trial {
+            storeFile file('trial.keystore')
+            storePassword 'android'
+            keyAlias 'trial'
+            keyPassword 'android'
+        }
+    }
+
     buildTypes {
+        debug {
+            if (project.hasProperty('trial')) signingConfig signingConfigs.trial
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

@@ -19,6 +19,7 @@ import java.nio.ByteOrder
  */
 class HaasLiveProcess(
     private val command: List<String>,
+    private val environment: Map<String, String>,
     private val callback: Callback,
 ) {
     interface Callback {
@@ -55,7 +56,7 @@ class HaasLiveProcess(
 
     /** Runs the child until [stop]. Throws [IOException] if it fails or dies on its own. */
     fun run() {
-        val p = ProcessBuilder(command).start()
+        val p = ProcessBuilder(command).apply { environment().putAll(environment) }.start()
         synchronized(lock) {
             process = p
             if (stopped) p.destroy()
