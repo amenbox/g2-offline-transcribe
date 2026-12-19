@@ -16,6 +16,7 @@ import android.media.AudioDeviceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -47,6 +48,10 @@ class TranscribeService : LifecycleService() {
         private const val PCM_TIMEOUT_MS = 8_000L
         private const val RECONNECT_DELAY_MS = 1_500L
         private const val SLOW_DELAY_SECONDS = 2.5f
+        private const val DOUBLE_TAP_WINDOW_MS = 400L
+        private const val DOUBLE_TAP_REPEAT_MS = 1_000L
+        private const val PAUSE_MESSAGE_DELAY_MS = 300L
+        private const val PAUSE_MESSAGE_MS = 2_000L
         const val ACTION_SHUTDOWN = "com.g2transcribe.SHUTDOWN"
         const val ACTION_CLEAR_SESSION = "com.g2transcribe.CLEAR_SESSION"
         const val ACTION_TOGGLE_PAUSE = "com.g2transcribe.TOGGLE_PAUSE"
@@ -101,6 +106,9 @@ class TranscribeService : LifecycleService() {
     private val watchdog = Handler(Looper.getMainLooper())
     private val pcmWatchdogRunnable = Runnable { onPcmTimeout() }
     private val displayClearRunnable = Runnable { clearG2Display() }
+    private val singleTapRunnable = Runnable { clearSession() }
+    private val pauseMessageRunnable = Runnable { showPauseMessage() }
+    private var lastDoubleTapAt = 0L
     private var logWriter: FileWriter? = null
     private val timestampFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val sessionStartTime = System.currentTimeMillis()
@@ -213,6 +221,26 @@ class TranscribeService : LifecycleService() {
         speech.stop()
     }
 
+    // ---- Temple gestures ----
+
+    private fun onGesture(gesture: String) {
+        when (gesture) {
+            // Held back briefly in case it is the first half of a double tap.
+            "single_tap" -> {
+                watchdog.removeCallbacks(singleTapRunnable)
+                watchdog.postDelayed(singleTapRunnable, DOUBLE_TAP_WINDOW_MS)
+            }
+            "double_tap" -> {
+                watchdog.removeCallbacks(singleTapRunnable)
+                // Both temples can report the same tap.
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastDoubleTapAt < DOUBLE_TAP_REPEAT_MS) return
+                lastDoubleTapAt = now
+                setPaused(!paused)
+            }
+        }
+    }
+
     // ---- Pause ----
 
     // Stays connected to the glasses and keeps the service in the foreground, so that
@@ -233,10 +261,9 @@ class TranscribeService : LifecycleService() {
         if (!value) startListening()
         if (glassesConnected) {
             applyGlassesMic()
-            try {
-                sdk.displayText(getString(if (value) R.string.status_paused else R.string.display_resumed))
-                scheduleDisplayClear()
-            } catch (e: Exception) { Log.w(TAG, "pause display: ${e.message}") }
+            // The SDK redraws an empty page right after reporting a double tap, so wait for that.
+            watchdog.removeCallbacks(pauseMessageRunnable)
+            watchdog.postDelayed(pauseMessageRunnable, PAUSE_MESSAGE_DELAY_MS)
         }
         PauseTileService.refresh(this)
     }
@@ -305,6 +332,8 @@ class TranscribeService : LifecycleService() {
     override fun onDestroy() {
         watchdog.removeCallbacks(pcmWatchdogRunnable)
         watchdog.removeCallbacks(displayClearRunnable)
+        watchdog.removeCallbacks(singleTapRunnable)
+        watchdog.removeCallbacks(pauseMessageRunnable)
         try { unregisterReceiver(btStateReceiver) } catch (e: Exception) { Log.w(TAG, "unregister: ${e.message}") }
         try { scanSession?.stop() } catch (e: Exception) { Log.w(TAG, "scan stop: ${e.message}") }
         try { sdk.close() } catch (e: Exception) { Log.w(TAG, "sdk close: ${e.message}") }
@@ -370,6 +399,14 @@ class TranscribeService : LifecycleService() {
         }
     }
 
+    private fun showPauseMessage() {
+        try {
+            sdk.displayText(getString(if (paused) R.string.status_paused else R.string.display_resumed))
+            watchdog.removeCallbacks(displayClearRunnable)
+            watchdog.postDelayed(displayClearRunnable, PAUSE_MESSAGE_MS)
+        } catch (e: Exception) { Log.w(TAG, "pause display: ${e.message}") }
+    }
+
     private fun clearG2Display() {
         try { sdk.clearDisplay() } catch (_: Exception) {}
     }
@@ -424,9 +461,7 @@ class TranscribeService : LifecycleService() {
         override fun onTouch(event: TouchEvent) {
             val gesture = event.gestureName ?: return
             Log.d(TAG, "gesture: $gesture")
-            if (gesture == "single_tap") {
-                clearSession()
-            }
+            watchdog.post { onGesture(gesture) }
         }
     }
 
