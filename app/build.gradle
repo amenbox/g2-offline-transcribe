@@ -61,6 +61,9 @@ android {
         jniLibs {
             // libhaas_gguf.so is an executable, so it has to exist as a file on disk.
             useLegacyPackaging = true
+            // The Mentra SDK bundles its own speech recognizer, which only loads these once a
+            // model is installed for it. Its classes have to stay, the 20+ MB of code doesn't.
+            excludes += ['**/libsherpa-onnx*.so', '**/libonnxruntime*.so']
         }
         resources {
             excludes += '/META-INF/{AL2.0,LGPL2.1}'
@@ -76,25 +79,10 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-service:2.8.3'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
     implementation 'com.google.code.gson:gson:2.10.1'
-    implementation('com.mentraglass:bluetooth-sdk:0.1.7') {
-        // Mentra ships sherpa-onnx v1.12.8; we replace it with v1.13.4 as a local
-        // AAR so the SenseVoice engine has a matching runtime. v1.13.4 bumps the
-        // bundled ONNX Runtime past 1.20.x so the native libs are 16 KB
-        // page-size aligned (silences the Android 15+/Pixel warning).
-        exclude group: 'com.github.k2-fsa', module: 'sherpa-onnx'
-    }
-    implementation files('libs/sherpa-onnx-1.13.4.aar')
+    implementation 'com.mentraglass:bluetooth-sdk:0.1.7'
     implementation 'androidx.preference:preference-ktx:1.2.1'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
 
-    // Model download + tar.bz2 extraction for the SenseVoice engine. Both are
-    // already on the classpath transitively via Mentra SDK; declared explicitly
-    // so we don't rely on transitives that could change with SDK updates.
+    // Model download
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'org.apache.commons:commons-compress:1.24.0'
-
-    // ML Kit GenAI on-device speech recognition (Pixel 10 → Advanced/Gemini)
-    // Alpha API — signature may shift in future releases. Kept behind a Pixel 10
-    // Settings gate so non-Pixel-10 devices never touch the code path.
-    implementation 'com.google.mlkit:genai-speech-recognition:1.0.0-alpha1'
 }

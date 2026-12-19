@@ -98,14 +98,13 @@ class TranscribeService : LifecycleService() {
     }
 
     private lateinit var sdk: MentraBluetoothSdk
-    private lateinit var speech: SttEngine
+    private lateinit var speech: HaasSpeechEngine
     private lateinit var prefs: SharedPreferences
     private var phoneMic: PhoneMicSource? = null
     private var externalMic: ExternalMicRouter? = null
     // True when audio comes from the phone side (built-in or external mic), not the glasses.
     private var usePhoneMic = false
     private var useExternalMic = false
-    @Volatile private var modelDownloading = false
     private var scanSession: ScanSession? = null
     @Volatile private var scanCancelled = false
     private var connectStartedAt = 0L
@@ -164,6 +163,7 @@ class TranscribeService : LifecycleService() {
         micStatus = ""
         delayStatus = ""
 
+        HaasModelManager.deleteOldModels(applicationContext)
         startListening()
 
         sdk = MentraBluetoothSdk.create(applicationContext, SdkCallback())
@@ -176,15 +176,9 @@ class TranscribeService : LifecycleService() {
 
     /** Creates the speech engine and opens the phone-side mic, if one is used. */
     private fun startListening() {
-        speech = when (prefs.getString("stt_engine", "android")) {
-            "mlkit"      -> MlKitGenAiSpeechEngine(applicationContext)
-            "sensevoice" -> SenseVoiceSpeechEngine(applicationContext)
-            "haas"       -> HaasSpeechEngine(applicationContext)
-            else         -> SpeechEngine(applicationContext)
-        }
-        speech.setListener(object : SttEngine.Listener {
-            override fun onPartial(text: String, language: String) = onTranscription(text, false)
-            override fun onFinal(text: String, language: String) = onTranscription(text, true)
+        speech = HaasSpeechEngine(applicationContext, object : HaasSpeechEngine.Listener {
+            override fun onPartial(text: String) = onTranscription(text, false)
+            override fun onFinal(text: String) = onTranscription(text, true)
             override fun onDelay(seconds: Float) {
                 delayStatus = getString(
                     if (seconds < SLOW_DELAY_SECONDS) R.string.status_delay else R.string.status_delay_slow,
@@ -192,22 +186,8 @@ class TranscribeService : LifecycleService() {
                 )
                 uiUpdateCallback?.invoke(statusLine(), "", false)
             }
-        })
-        speech.setModelStatusListener(object : SttEngine.ModelStatusListener {
-            override fun onReady() {
-                modelDownloading = false
-                Log.d(TAG, "STT model ready")
-            }
-            override fun onDownloading(percent: Int?) {
-                modelDownloading = true
-                val pct = percent?.let { " $it%" } ?: ""
-                connectionStatus = "音声モデルDL中$pct"
-                updateNotification(connectionStatus)
-                uiUpdateCallback?.invoke(statusLine(), "", false)
-            }
             override fun onUnavailable(reason: String) {
-                modelDownloading = false
-                Log.w(TAG, "STT model unavailable: $reason")
+                Log.w(TAG, "speech engine unavailable: $reason")
                 connectionStatus = "音声エンジン使用不可: $reason"
                 updateNotification(connectionStatus)
                 uiUpdateCallback?.invoke(statusLine(), "", false)

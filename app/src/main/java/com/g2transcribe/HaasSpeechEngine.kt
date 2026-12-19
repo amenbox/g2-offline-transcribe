@@ -14,25 +14,31 @@ import java.nio.ByteOrder
  * a partial, then read once more and committed when the speaker pauses. The model's native
  * streaming method is much heavier per second of audio, too much for a phone CPU to assume.
  */
-class HaasSpeechEngine(private val context: Context) : SttEngine {
+class HaasSpeechEngine(
+    private val context: Context,
+    private val listener: Listener,
+) {
+    /** Called on a background thread, except for failures found while starting. */
+    interface Listener {
+        fun onPartial(text: String)
+        fun onFinal(text: String)
+        /** How far recognition is behind the audio. */
+        fun onDelay(seconds: Float)
+        fun onUnavailable(reason: String)
+    }
 
-    private var listener: SttEngine.Listener? = null
-    private var modelListener: SttEngine.ModelStatusListener? = null
     private var thread: Thread? = null
     @Volatile private var running = false
     @Volatile private var live: HaasLiveProcess? = null
 
-    override fun setListener(l: SttEngine.Listener) { listener = l }
-    override fun setModelStatusListener(l: SttEngine.ModelStatusListener?) { modelListener = l }
-
-    override fun start() {
+    fun start() {
         if (running) return
         if (!HaasModelManager.isSupported(context)) {
-            modelListener?.onUnavailable("この端末またはビルドはHaasに未対応")
+            listener.onUnavailable("この端末またはビルドは未対応")
             return
         }
         if (!HaasModelManager.isPresent(context)) {
-            modelListener?.onUnavailable("Haasモデル未ダウンロード（設定→ダウンロード）")
+            listener.onUnavailable("モデル未ダウンロード（設定→ダウンロード）")
             return
         }
         running = true
@@ -54,21 +60,20 @@ class HaasSpeechEngine(private val context: Context) : SttEngine {
                 // Died right away: it would only fail the same way.
                 if (System.currentTimeMillis() - startedAt < MIN_UPTIME_FOR_RESTART_MS) {
                     running = false
-                    modelListener?.onUnavailable("Haas起動失敗: ${e.message}")
+                    listener.onUnavailable("認識の起動失敗: ${e.message}")
                 }
             }
         }
     }
 
     private fun newSession(): HaasLiveProcess {
-        val model = HaasModelManager.selected(context)
         val speed = HaasTuning.speed(context)
         return HaasLiveProcess(
             command = listOf(
                 HaasModelManager.binary(context).absolutePath,
-                "-m", HaasModelManager.modelFile(context, model).absolutePath,
+                "-m", HaasModelManager.modelFile(context).absolutePath,
                 "--backend", "cpu",
-                "--threads", HaasTuning.threads(context, model).toString(),
+                "--threads", HaasTuning.threads(context).toString(),
                 "--live-stdin", "--method", "draft",
                 "--pause", speed.pauseSeconds, "--max-phrase", speed.maxPhraseSeconds,
             ),
@@ -82,28 +87,26 @@ class HaasSpeechEngine(private val context: Context) : SttEngine {
         private var worstDelay = 0f
         private var lastReportAt = 0L
 
-        override fun onReady() { modelListener?.onReady() }
-        override fun onDraft(text: String) { listener?.onPartial(text, "ja-JP") }
-        override fun onCommitted(text: String) { listener?.onFinal(text, "ja-JP") }
+        override fun onReady() { Log.i(TAG, "model ready") }
+        override fun onDraft(text: String) { listener.onPartial(text) }
+        override fun onCommitted(text: String) { listener.onFinal(text) }
         override fun onDelay(seconds: Float) {
             worstDelay = maxOf(worstDelay, seconds)
             val now = System.currentTimeMillis()
             if (now - lastReportAt < DELAY_REPORT_INTERVAL_MS) return
-            listener?.onDelay(worstDelay)
+            listener.onDelay(worstDelay)
             worstDelay = 0f
             lastReportAt = now
         }
     }
 
-    override fun acceptAudio(pcm: ByteArray) {
+    fun acceptAudio(pcm: ByteArray) {
         if (!running) return
         val shorts = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         live?.feed(FloatArray(shorts.remaining()) { shorts.get(it) / 32768f })
     }
 
-    override fun restart() { /* phrases are independent of each other */ }
-
-    override fun stop() {
+    fun stop() {
         running = false
         live?.stop()
         live = null

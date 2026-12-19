@@ -10,7 +10,7 @@ import android.util.Log
 /**
  * Reads PCM from the phone's built-in mic (or whatever the OS routes as the
  * VOICE_RECOGNITION source — includes wired/BLE headsets) and hands 16 kHz mono
- * 16-bit chunks to the caller. Format matches SpeechEngine's pipe expectation
+ * 16-bit chunks to the caller. Format matches the speech engine's input
  * so the STT engine can be swapped in transparently.
  *
  * With [preferredDevice] set, records from that mic instead.

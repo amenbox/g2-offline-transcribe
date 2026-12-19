@@ -134,7 +134,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun restartSelf() {
-        // Kill our process to release any leaked SpeechRecognizer / BLE references,
+        // Kill our process to release any leaked BLE references,
         // then re-launch ourselves via AlarmManager. Mirrors SettingsActivity's
         // engine-swap restart flow.
         startService(Intent(this, TranscribeService::class.java).apply {

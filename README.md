@@ -4,7 +4,7 @@ Even Realities G2 用の「文字起こし専用」Android アプリ。
 
 公式 Conversate と違い：
 
-- **オフラインで動く**（標準エンジンは Pixel 内蔵の日本語オンデバイス音声認識）
+- **オフラインで動く**（日本語専用モデル Haas-ja-v1.5 をスマホの CPU で動かす）
 - **Hub を経由しない**（独立アプリ、起動即接続）
 - **機能は文字起こしだけ**（AI 連携・写真・メニュー等は無し）
 
@@ -16,9 +16,8 @@ Even Realities G2 用の「文字起こし専用」Android アプリ。
 
 - Android 12（API 31）以上
 - G2 グラス本体
-- 日本語のオンデバイス音声認識モデルが入った端末（Pixel 系で確認済み）
-
-> 標準エンジンは `SpeechRecognizer.createOnDeviceSpeechRecognizer` を使う完全オフライン構成です。日本語のオンデバイスモデルが端末に入っていない場合、ネット経由 fallback はせず認識が動きません。その場合は **SenseVoice** エンジン（別途モデルを DL、完全オフライン）を選ぶか、Pixel 10 なら **ML Kit GenAI** エンジンを選んでください。
+- i8mm 命令に対応した CPU の端末（Pixel 10 で確認済み）。未対応の端末では音声認識が動きません
+- 音声認識モデル用の空き容量 約 634MB
 
 ## インストール
 
@@ -37,7 +36,8 @@ PC 経由なら `adb install app-debug.apk` でも入ります。
 ## 使い方
 
 1. アプリを起動。権限（Bluetooth / マイク / 通知）を許可。
-2. 自動で G2 を探して接続し、字幕表示が始まります。
+2. 初回だけ、設定画面から音声認識モデル（約 634MB）をダウンロードして再起動。続けて「速度を測って最適化」を押しておくと、その端末で一番速い設定になります。
+   以後は自動で G2 に接続し、字幕表示が始まります。
 3. G2 のテンプルをシングルタップで現在のセッションをクリア。
    ダブルタップで一時停止 / 再開。一時停止中はマイクと認識を止めて電池を節約する（G2 との接続は保つ）。通知、クイック設定の「G2字幕」、アプリ画面のボタンでも切り替えられる。
 4. 画面下部の「終了」で完全終了。
@@ -68,15 +68,7 @@ cd g2dev
 `local.properties` には `sdk.dir` のみあれば足ります。
 出来上がる APK は `app/build/outputs/apk/debug/app-debug.apk`。
 
-SenseVoice エンジンを使うには sherpa-onnx の Android AAR が必要です。リポジトリには含めていないので、以下を実行して手動で配置してください：
-
-```bash
-mkdir -p app/libs
-curl -L -o app/libs/sherpa-onnx-1.13.4.aar \
-  https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.4/sherpa-onnx-1.13.4.aar
-```
-
-Haas エンジンを使うには、さらに `haas-gguf` の Android 用バイナリが必要です（Android NDK、CMake、Ninja を使用）。無い場合、設定画面に Haas は表示されません：
+先に、音声認識を動かす `haas-gguf` の Android 用バイナリを作る必要があります（Android NDK、CMake、Ninja を使用）。無いままビルドすると音声認識が動きません：
 
 ```bash
 ANDROID_NDK_HOME=/path/to/ndk tools/build-haas-gguf.sh
@@ -86,16 +78,9 @@ ANDROID_NDK_HOME=/path/to/ndk tools/build-haas-gguf.sh
 
 ## 音声認識エンジン
 
-設定画面から切り替え：
+Third Intelligence の日本語専用モデル [Haas-ja-v1.5](https://huggingface.co/third-intelligence/Haas-ja-v1.5)（GGUF・q8_0）を、公式の `haas-gguf` で動かします。モデルを初回にダウンロードしたあとは、完全オフラインで動作します。
 
-| エンジン | ネット | 備考 |
-|---|---|---|
-| 標準（Pixel オフライン） | 不要 | 既定。Android `SpeechRecognizer` のオンデバイス経路（SODA） |
-| ML Kit GenAI | 不要（初回のみモデル DL） | Pixel 10 限定。on-device Gemini ベース |
-| SenseVoice | 不要（初回のみモデル DL） | sherpa-onnx + SenseVoice-Small int8。約 230MB のモデルを設定画面から DL |
-| Haas-ja-v1.5（試験版） | 不要（初回のみモデル DL） | Third Intelligence の日本語専用モデル。634MB 版か 344MB 版を設定画面から DL。i8mm 対応 CPU の端末のみ表示 |
-
-いずれも完全オフラインで動作します。SenseVoice / ML Kit / Haas のモデルは初回のみ HTTPS でダウンロードします（設定画面のボタンから開始）。
+設定画面の「字幕の出し方」で、確定の早さを優先するか、長めに区切るかを選べます。
 
 ## マイク音源
 
@@ -112,7 +97,6 @@ ANDROID_NDK_HOME=/path/to/ndk tools/build-haas-gguf.sh
 - 文字起こし以外の機能は持たない方針
 - 既定は G2 内蔵マイクの LC3 音声を BLE 経由で受け取り、デコード後に STT へ流す（スマホマイクへの切替も可能）
 - BLE 層は [Mentra Bluetooth SDK](https://github.com/Mentra-Community/MentraOS) を利用
-- SenseVoice エンジンは [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) の Android AAR + Silero VAD + SenseVoice-Small int8
 
 ## ライセンス
 
@@ -122,6 +106,5 @@ MIT License — [LICENSE](LICENSE) を参照。
 
 - [Mentra Bluetooth SDK](https://github.com/Mentra-Community/MentraOS)（MIT License, © Mentra Community）
 - [Haas-ASR / Haas-ja-v1.5](https://github.com/third-intelligence/Haas-ASR)（Apache-2.0, Third Intelligence）と [ggml](https://github.com/ggml-org/ggml)（MIT License）
-- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）と [SenseVoice-Small モデル](https://github.com/FunAudioLLM/SenseVoice)
-- Google ML Kit GenAI Speech Recognition
-- AndroidX / Kotlin / OkHttp / Gson / Apache Commons Compress 他、各々のオープンソースライセンス
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0。Mentra SDK が参照するクラスのみ）
+- AndroidX / Kotlin / OkHttp / Gson 他、各々のオープンソースライセンス

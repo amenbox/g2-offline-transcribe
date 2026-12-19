@@ -16,7 +16,7 @@
     <!-- Routing audio input to a Bluetooth mic -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
-    <!-- Model downloads (SenseVoice, ML Kit GenAI). Otherwise the app is fully offline. -->
+    <!-- Model download. Otherwise the app is fully offline. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 

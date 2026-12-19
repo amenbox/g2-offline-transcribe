@@ -16,6 +16,7 @@ object HaasTuning {
 
     private const val TAG = "HaasTuning"
     const val PREF_SPEED = "haas_speed"
+    private const val PREF_THREADS = "haas_threads_q8_0"
     private const val DEFAULT_THREADS = 4
 
     /** How a live stream is cut into phrases and how often the open phrase is re-read. */
@@ -34,43 +35,38 @@ object HaasTuning {
         return Speed.entries.firstOrNull { it.id == id } ?: Speed.FAST
     }
 
-    private fun threadsKey(model: HaasModelManager.Model) = "haas_threads_${model.id}"
-
-    fun threads(context: Context, model: HaasModelManager.Model): Int =
-        PreferenceManager.getDefaultSharedPreferences(context).getInt(threadsKey(model), DEFAULT_THREADS)
+    fun threads(context: Context): Int =
+        PreferenceManager.getDefaultSharedPreferences(context).getInt(PREF_THREADS, DEFAULT_THREADS)
 
     data class Measurement(val threads: Int, val timesRealTime: Float)
 
     /**
-     * Times the selected model with different thread counts and saves the fastest. The best
+     * Times the model with different thread counts and saves the fastest. The best
      * count depends on the mix of big and small cores, so it has to be measured.
      */
     suspend fun measure(
         context: Context,
         onProgress: (threads: Int) -> Unit,
     ): List<Measurement> = withContext(Dispatchers.IO) {
-        val model = HaasModelManager.selected(context)
         val wav = File(context.cacheDir, "haas-benchmark.wav")
         wav.writeBytes(noiseWav(seconds = 5))
         val cores = Runtime.getRuntime().availableProcessors()
         val results = (3..minOf(cores, 7)).mapNotNull { threads ->
             onProgress(threads)
-            timesRealTime(context, model, wav, threads)?.let { Measurement(threads, it) }
+            timesRealTime(context, wav, threads)?.let { Measurement(threads, it) }
         }
         wav.delete()
         results.maxByOrNull { it.timesRealTime }?.let { best ->
             PreferenceManager.getDefaultSharedPreferences(context).edit()
-                .putInt(threadsKey(model), best.threads).apply()
+                .putInt(PREF_THREADS, best.threads).apply()
         }
         results
     }
 
-    private fun timesRealTime(
-        context: Context, model: HaasModelManager.Model, wav: File, threads: Int,
-    ): Float? = try {
+    private fun timesRealTime(context: Context, wav: File, threads: Int): Float? = try {
         val process = ProcessBuilder(
             HaasModelManager.binary(context).absolutePath,
-            "-m", HaasModelManager.modelFile(context, model).absolutePath,
+            "-m", HaasModelManager.modelFile(context).absolutePath,
             "-f", wav.absolutePath,
             "--backend", "cpu", "--threads", "$threads", "--warmup", "1", "--repeat", "5",
         ).redirectErrorStream(true).start()

@@ -2,7 +2,6 @@ package com.g2transcribe
 
 import android.content.Context
 import android.util.Log
-import androidx.preference.PreferenceManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -15,29 +14,23 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 /**
- * Locates and downloads the Haas-ja-v1.5 models (GGUF, Apache-2.0) used by
+ * Locates and downloads the Haas-ja-v1.5 model (q8_0 GGUF, 634 MB, Apache-2.0) used by
  * [HaasSpeechEngine]. Stored under the app's private files dir / "haas".
  */
 object HaasModelManager {
 
     private const val TAG = "HaasModel"
-    private const val BASE_URL =
-        "https://huggingface.co/third-intelligence/Haas-ja-v1.5-GGUF/resolve/main/"
-    const val PREF_MODEL = "haas_model"
+    private const val MODEL_NAME = "haas-ja-v1.5-q8_0.gguf"
+    private const val MODEL_URL =
+        "https://huggingface.co/third-intelligence/Haas-ja-v1.5-GGUF/resolve/main/$MODEL_NAME"
 
-    enum class Model(val id: String, val fileName: String) {
-        Q8("q8_0", "haas-ja-v1.5-q8_0.gguf"),
-        Q4("q4_k", "haas-ja-v1.5-q4_k.gguf"),
-    }
-
-    fun selected(context: Context): Model {
-        val id = PreferenceManager.getDefaultSharedPreferences(context).getString(PREF_MODEL, null)
-        return Model.entries.firstOrNull { it.id == id } ?: Model.Q8
+    sealed class Result {
+        object Success : Result()
+        data class Failure(val message: String) : Result()
     }
 
     private fun modelDir(context: Context) = File(context.filesDir, "haas")
-    fun modelFile(context: Context, model: Model = selected(context)) =
-        File(modelDir(context), model.fileName)
+    fun modelFile(context: Context) = File(modelDir(context), MODEL_NAME)
 
     /**
      * The `haas-gguf` executable. Android only allows running executables from the native
@@ -70,22 +63,29 @@ object HaasModelManager {
             .build()
     }
 
-    /** Downloads [model], continuing a previous partial download if there is one. */
+    /** Frees the space taken by models that earlier versions of the app used. */
+    fun deleteOldModels(context: Context) {
+        modelDir(context).listFiles()
+            ?.filterNot { it.name.startsWith(MODEL_NAME) }
+            ?.forEach { it.delete() }
+        File(context.filesDir, "sensevoice").deleteRecursively()
+    }
+
+    /** Downloads the model, continuing a previous partial download if there is one. */
     suspend fun download(
         context: Context,
-        model: Model,
         onProgress: (done: Long, total: Long) -> Unit,
-    ): SenseVoiceModelManager.Result = withContext(Dispatchers.IO) {
+    ): Result = withContext(Dispatchers.IO) {
         modelDir(context).mkdirs()
-        val target = modelFile(context, model)
+        val target = modelFile(context)
         val part = File(target.path + ".part")
         try {
-            fetch(BASE_URL + model.fileName, part, onProgress)
-            if (part.renameTo(target)) SenseVoiceModelManager.Result.Success
-            else SenseVoiceModelManager.Result.Failure("リネーム失敗")
+            fetch(MODEL_URL, part, onProgress)
+            if (part.renameTo(target)) Result.Success
+            else Result.Failure("リネーム失敗")
         } catch (e: IOException) {
             Log.w(TAG, "download failed", e)
-            SenseVoiceModelManager.Result.Failure(
+            Result.Failure(
                 "通信エラー: ${e.message}\n\nもう一度押すと続きから再開します。"
             )
         }
