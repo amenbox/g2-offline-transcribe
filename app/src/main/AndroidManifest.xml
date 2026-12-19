@@ -45,7 +45,7 @@
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="${appLabel}"
+        android:label="@string/app_name"
         android:theme="@style/Theme.G2Transcribe"
         android:supportsRtl="true">
 

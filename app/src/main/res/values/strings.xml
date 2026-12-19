@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">G2オフライン文字起こし</string>
+    <string name="app_name">文字起こしくん</string>
     <string name="status_connecting">接続中…</string>
     <string name="status_connected">接続済み</string>
     <string name="status_disconnected">未接続</string>
@@ -7,7 +7,7 @@
     <string name="status_paused">一時停止中</string>
     <string name="status_scanning">スキャン中…</string>
     <string name="status_bt_off">Bluetoothを有効にしてください</string>
-    <string name="notif_channel_name">G2オフライン文字起こし</string>
+    <string name="notif_channel_name">文字起こしくん</string>
     <string name="notif_running">文字起こし中</string>
     <string name="notif_connecting">G2 接続中…</string>
     <string name="force_stop_to_hub">終了</string>
@@ -17,7 +17,7 @@
     <string name="resume_label">再開</string>
     <string name="display_resumed">再開しました</string>
     <string name="notif_paused">一時停止中（マイクと認識を止めています）</string>
-    <string name="tile_label">G2字幕</string>
+    <string name="tile_label">文字起こしくん</string>
     <string name="tile_not_running">アプリを開く</string>
     <string name="stop_label">■ 停止</string>
     <string name="logs_title">ログ一覧</string>
