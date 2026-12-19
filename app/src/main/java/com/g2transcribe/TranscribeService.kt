@@ -25,6 +25,7 @@ import androidx.preference.PreferenceManager
 import com.mentra.bluetoothsdk.Device
 import com.mentra.bluetoothsdk.DeviceModel
 import com.mentra.bluetoothsdk.DeviceStore
+import com.mentra.bluetoothsdk.MentraBluetoothScanCallback
 import com.mentra.bluetoothsdk.MentraBluetoothSdk
 import com.mentra.bluetoothsdk.MentraBluetoothSdkCallback
 import com.mentra.bluetoothsdk.MicPcmEvent
@@ -46,7 +47,13 @@ class TranscribeService : LifecycleService() {
         private const val CHANNEL_ID = "g2transcribe"
         private const val SCAN_TIMEOUT_MS = 10_000L
         private const val PCM_TIMEOUT_MS = 8_000L
-        private const val RECONNECT_DELAY_MS = 1_500L
+        private const val PREF_GLASSES_NAME = "g2_device_name"
+        private const val RETRY_DELAY_MS = 1_000L
+        private const val STALE_DROP_MS = 500L
+        // Longer than a healthy connection takes, so that one is never cut short.
+        private const val ATTEMPT_TIMEOUT_MS = 15_000L
+        private const val SLOW_ATTEMPT_MS = 60_000L
+        private const val FAST_ATTEMPTS = 8
         private const val SLOW_DELAY_SECONDS = 2.5f
         private const val DOUBLE_TAP_WINDOW_MS = 400L
         private const val DOUBLE_TAP_REPEAT_MS = 1_000L
@@ -71,10 +78,11 @@ class TranscribeService : LifecycleService() {
         // Extra status shown after the connection state; empty when there is nothing to say.
         @Volatile private var micStatus = ""
         @Volatile private var delayStatus = ""
+        @Volatile private var connectTimeStatus = ""
 
         /** Connection state plus mic and recognition delay, for the phone screen. */
         fun statusLine(): String =
-            listOf(if (paused) "一時停止中" else "", connectionStatus, micStatus, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
+            listOf(if (paused) "一時停止中" else "", connectionStatus, connectTimeStatus, micStatus, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
 
         val transcriptHistory: MutableList<TranscriptEntry> =
             Collections.synchronizedList(mutableListOf())
@@ -99,7 +107,11 @@ class TranscribeService : LifecycleService() {
     private var useExternalMic = false
     @Volatile private var modelDownloading = false
     private var scanSession: ScanSession? = null
-    @Volatile private var connectAttempted = false
+    @Volatile private var scanCancelled = false
+    private var connectStartedAt = 0L
+    private var attemptStartedAt = 0L
+    @Volatile private var connectAttempts = 0
+    private val connectRunnable = Runnable { attemptConnection() }
     @Volatile private var glassesConnected = false
     @Volatile private var pcmEverReceived = false
     @Volatile private var reconnectAttempted = false
@@ -156,9 +168,8 @@ class TranscribeService : LifecycleService() {
 
         sdk = MentraBluetoothSdk.create(applicationContext, SdkCallback())
         registerReceiver(btStateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
-        startScan()
-
         running = true
+        beginConnecting()
         PauseTileService.refresh(this)
         Log.d(TAG, "TranscribeService started")
     }
@@ -293,29 +304,97 @@ class TranscribeService : LifecycleService() {
         uiUpdateCallback?.invoke(statusLine(), "", false)
     }
 
-    private fun startScan() {
-        connectAttempted = false
-        try { scanSession?.stop() } catch (_: Exception) {}
+    // ---- Connecting to the glasses ----
+    //
+    // Left alone, the SDK waits 30 s before retrying a failed first attempt, and gives up for
+    // good if a scan finds nothing. So the retries are driven from here: go straight to the
+    // glasses used last time, and start over quickly when that fails.
+
+    private fun beginConnecting() {
+        connectStartedAt = SystemClock.elapsedRealtime()
+        connectAttempts = 0
+        attemptConnection()
+    }
+
+    private fun attemptConnection() {
+        watchdog.removeCallbacks(connectRunnable)
+        if (glassesConnected) return
+        stopScan()
 
         val btAdapter = (getSystemService(BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
         if (btAdapter?.isEnabled != true) {
             Log.w(TAG, "Bluetooth not enabled — waiting")
             onConnectionState("BT_OFF")
-            return
+            return // btStateReceiver starts over
         }
 
+        connectAttempts++
+        attemptStartedAt = SystemClock.elapsedRealtime()
+        val known = prefs.getString(PREF_GLASSES_NAME, null)
+        // Every third attempt looks around instead, in case the remembered address is stale.
+        val search = known == null || connectAttempts % 3 == 0
+        Log.d(TAG, "connection attempt $connectAttempts (${if (search) "search" else "direct"})")
         try {
-            scanSession = sdk.scan(DeviceModel.G2, SCAN_TIMEOUT_MS) { devices ->
-                if (connectAttempted) return@scan
-                val g2 = devices.firstOrNull { it.model == DeviceModel.G2 } ?: return@scan
-                connectAttempted = true
-                Log.d(TAG, "Discovered G2: ${g2.name} — connecting")
-                sdk.connect(g2)
-            }
+            if (search) searchAndConnect(known)
+            else sdk.connect(Device(model = DeviceModel.G2, name = known!!))
         } catch (e: Exception) {
-            Log.w(TAG, "scan failed: ${e.message}")
-            onConnectionState("BT_OFF")
+            Log.w(TAG, "connect failed: ${e.message}")
         }
+        // Glasses that stay away (in their case, out of range) are retried less often.
+        scheduleAttempt(if (connectAttempts <= FAST_ATTEMPTS) ATTEMPT_TIMEOUT_MS else SLOW_ATTEMPT_MS)
+    }
+
+    private fun scheduleAttempt(delayMs: Long) {
+        watchdog.removeCallbacks(connectRunnable)
+        watchdog.postDelayed(connectRunnable, delayMs)
+    }
+
+    private fun searchAndConnect(known: String?) {
+        var connecting = false
+        var other: Device? = null
+        fun connect(device: Device) {
+            connecting = true
+            Log.d(TAG, "found ${device.name} — connecting")
+            // Must end first: when it times out it also stops the scan connecting relies on.
+            stopScan()
+            attemptStartedAt = SystemClock.elapsedRealtime()
+            sdk.connect(device)
+            scheduleAttempt(ATTEMPT_TIMEOUT_MS)
+        }
+        scanSession = sdk.scan(
+            DeviceModel.G2,
+            object : MentraBluetoothScanCallback() {
+                override fun onResults(devices: List<Device>) {
+                    if (connecting) return
+                    val glasses = devices.filter { it.model == DeviceModel.G2 }
+                    val match = if (known == null) glasses.firstOrNull()
+                                else glasses.firstOrNull { it.name == known }
+                    if (match != null) connect(match) else other = glasses.firstOrNull()
+                }
+
+                // Only settle for a different pair once the usual one had its chance.
+                override fun onComplete(devices: List<Device>) {
+                    val device = other ?: return
+                    if (!connecting && !glassesConnected && !scanCancelled) connect(device)
+                }
+            },
+            SCAN_TIMEOUT_MS,
+        )
+    }
+
+    private fun stopScan() {
+        scanCancelled = true
+        try { scanSession?.stop() } catch (e: Exception) { Log.w(TAG, "scan stop: ${e.message}") }
+        scanSession = null
+        scanCancelled = false
+    }
+
+    /** The SDK only reports a failed attempt in its log; start over without its 30 s wait. */
+    private fun onAttemptDropped() {
+        if (glassesConnected || !running) return
+        // Starting an attempt tears down the previous one, which can be reported late.
+        if (SystemClock.elapsedRealtime() - attemptStartedAt < STALE_DROP_MS) return
+        scheduleAttempt(minOf(RETRY_DELAY_MS * connectAttempts, ATTEMPT_TIMEOUT_MS))
     }
 
     private val btStateReceiver = object : BroadcastReceiver() {
@@ -324,7 +403,7 @@ class TranscribeService : LifecycleService() {
             val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
             if (state == BluetoothAdapter.STATE_ON && !glassesConnected) {
                 Log.d(TAG, "Bluetooth turned on — retrying scan")
-                startScan()
+                beginConnecting()
             }
         }
     }
@@ -335,10 +414,12 @@ class TranscribeService : LifecycleService() {
         watchdog.removeCallbacks(singleTapRunnable)
         watchdog.removeCallbacks(pauseMessageRunnable)
         try { unregisterReceiver(btStateReceiver) } catch (e: Exception) { Log.w(TAG, "unregister: ${e.message}") }
-        try { scanSession?.stop() } catch (e: Exception) { Log.w(TAG, "scan stop: ${e.message}") }
+        stopScan()
         try { sdk.close() } catch (e: Exception) { Log.w(TAG, "sdk close: ${e.message}") }
         stopListening()
         running = false
+        // After closing the SDK, which may still report a disconnect.
+        watchdog.removeCallbacks(connectRunnable)
         paused = false
         PauseTileService.refresh(this)
         closeLogFile()
@@ -377,7 +458,7 @@ class TranscribeService : LifecycleService() {
             reconnectAttempted = true
             Log.w(TAG, "PCM watchdog: no audio — trying BLE disconnect+reconnect")
             try { sdk.disconnect() } catch (e: Exception) { Log.w(TAG, "disconnect: ${e.message}") }
-            watchdog.postDelayed({ startScan() }, RECONNECT_DELAY_MS)
+            scheduleAttempt(RETRY_DELAY_MS)
             armPcmWatchdog()
         } else {
             Log.w(TAG, "PCM watchdog: still no audio — prompting case reset")
@@ -423,6 +504,13 @@ class TranscribeService : LifecycleService() {
             if (nowConnected && !glassesConnected) {
                 glassesConnected = true
                 needsCaseReset = false
+                watchdog.removeCallbacks(connectRunnable)
+                sdk.getDefaultDevice()?.takeIf { it.model == DeviceModel.G2 }?.let {
+                    prefs.edit().putString(PREF_GLASSES_NAME, it.name).apply()
+                }
+                val seconds = (SystemClock.elapsedRealtime() - connectStartedAt) / 1000f
+                connectTimeStatus = getString(R.string.status_connect_time, seconds, connectAttempts)
+                Log.i(TAG, connectTimeStatus)
                 Log.d(TAG, if (usePhoneMic) "G2 connected — display-only (phone mic in use)"
                            else "G2 connected — enabling glasses mic")
                 onConnectionState("CONNECTED")
@@ -444,7 +532,11 @@ class TranscribeService : LifecycleService() {
                 }, 1200)
             } else if (!nowConnected && glassesConnected) {
                 glassesConnected = false
+                connectTimeStatus = ""
                 onConnectionState("DISCONNECTED")
+                connectStartedAt = SystemClock.elapsedRealtime()
+                connectAttempts = 0
+                scheduleAttempt(RETRY_DELAY_MS)
             }
         }
 
@@ -456,6 +548,10 @@ class TranscribeService : LifecycleService() {
                 Log.d(TAG, "first PCM received — mic stream healthy")
             }
             speech.acceptAudio(event.pcm)
+        }
+
+        override fun onLog(message: String) {
+            if (message.contains("G2: Disconnected")) watchdog.post { onAttemptDropped() }
         }
 
         override fun onTouch(event: TouchEvent) {

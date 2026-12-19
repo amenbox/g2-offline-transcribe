@@ -3,6 +3,7 @@
     <string name="status_connecting">接続中…</string>
     <string name="status_connected">接続済み</string>
     <string name="status_disconnected">未接続</string>
+    <string name="status_connect_time">接続 %1$.1f秒（%2$d回目で成功）</string>
     <string name="status_paused">一時停止中</string>
     <string name="status_scanning">スキャン中…</string>
     <string name="status_bt_off">Bluetoothを有効にしてください</string>
