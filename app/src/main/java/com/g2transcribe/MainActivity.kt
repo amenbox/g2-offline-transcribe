@@ -39,6 +39,9 @@ class MainActivity : AppCompatActivity() {
         binding.transcriptList.layoutManager = LinearLayoutManager(this)
         binding.transcriptList.adapter = adapter
 
+        binding.pauseButton.setOnClickListener {
+            startService(TranscribeService.togglePauseIntent(this))
+        }
         binding.stopButton.setOnClickListener { stopSession() }
         binding.exitButton.setOnClickListener { exitApp() }
         binding.settingsButton.setOnClickListener {
@@ -60,6 +63,7 @@ class MainActivity : AppCompatActivity() {
         TranscribeService.uiUpdateCallback = { status, text, startsNewEntry ->
             runOnUiThread {
                 binding.statusText.text = status
+                updatePauseButton()
                 binding.restartButton.visibility =
                     if (status.contains("使用不可")) View.VISIBLE else View.GONE
                 if (text.isNotBlank()) {
@@ -76,6 +80,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         binding.statusText.text = TranscribeService.statusLine()
+        updatePauseButton()
         binding.restartButton.visibility =
             if (TranscribeService.connectionStatus.startsWith("音声")) View.VISIBLE else View.GONE
     }
@@ -84,6 +89,12 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         TranscribeService.uiUpdateCallback = null
         TranscribeService.clearTranscriptCallback = null
+    }
+
+    private fun updatePauseButton() {
+        binding.pauseButton.setText(
+            if (TranscribeService.paused) R.string.resume_label else R.string.pause_label
+        )
     }
 
     private fun stopSession() {

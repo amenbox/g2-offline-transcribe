@@ -49,6 +49,15 @@ class TranscribeService : LifecycleService() {
         private const val SLOW_DELAY_SECONDS = 2.5f
         const val ACTION_SHUTDOWN = "com.g2transcribe.SHUTDOWN"
         const val ACTION_CLEAR_SESSION = "com.g2transcribe.CLEAR_SESSION"
+        const val ACTION_TOGGLE_PAUSE = "com.g2transcribe.TOGGLE_PAUSE"
+
+        @Volatile var running = false
+            private set
+        @Volatile var paused = false
+            private set
+
+        fun togglePauseIntent(context: Context): Intent =
+            Intent(context, TranscribeService::class.java).setAction(ACTION_TOGGLE_PAUSE)
 
         @Volatile var connectionStatus = "接続中…"
         @Volatile var latestText = ""
@@ -60,7 +69,7 @@ class TranscribeService : LifecycleService() {
 
         /** Connection state plus mic and recognition delay, for the phone screen. */
         fun statusLine(): String =
-            listOf(connectionStatus, micStatus, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
+            listOf(if (paused) "一時停止中" else "", connectionStatus, micStatus, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
 
         val transcriptHistory: MutableList<TranscriptEntry> =
             Collections.synchronizedList(mutableListOf())
@@ -101,6 +110,7 @@ class TranscribeService : LifecycleService() {
         when (intent?.action) {
             ACTION_SHUTDOWN -> { shutdownGracefully(); return START_NOT_STICKY }
             ACTION_CLEAR_SESSION -> { clearSession() }
+            ACTION_TOGGLE_PAUSE -> { setPaused(!paused) }
         }
         return START_NOT_STICKY
     }
@@ -119,6 +129,7 @@ class TranscribeService : LifecycleService() {
         Log.d(TAG, "onCreate")
 
         prefs = PreferenceManager.getDefaultSharedPreferences(applicationContext)
+        paused = false
 
         createNotificationChannel()
         startForegroundWithType(getString(R.string.notif_connecting))
@@ -133,6 +144,19 @@ class TranscribeService : LifecycleService() {
         micStatus = ""
         delayStatus = ""
 
+        startListening()
+
+        sdk = MentraBluetoothSdk.create(applicationContext, SdkCallback())
+        registerReceiver(btStateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
+        startScan()
+
+        running = true
+        PauseTileService.refresh(this)
+        Log.d(TAG, "TranscribeService started")
+    }
+
+    /** Creates the speech engine and opens the phone-side mic, if one is used. */
+    private fun startListening() {
         speech = when (prefs.getString("stt_engine", "android")) {
             "mlkit"      -> MlKitGenAiSpeechEngine(applicationContext)
             "sensevoice" -> SenseVoiceSpeechEngine(applicationContext)
@@ -178,12 +202,55 @@ class TranscribeService : LifecycleService() {
         } else if (usePhoneMic) {
             startPhoneMic(null)
         }
+    }
 
-        sdk = MentraBluetoothSdk.create(applicationContext, SdkCallback())
-        registerReceiver(btStateReceiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED))
-        startScan()
+    /** Releases the mic and the speech engine, including the memory its model takes. */
+    private fun stopListening() {
+        externalMic?.stop()
+        externalMic = null
+        phoneMic?.stop()
+        phoneMic = null
+        speech.stop()
+    }
 
-        Log.d(TAG, "TranscribeService started")
+    // ---- Pause ----
+
+    // Stays connected to the glasses and keeps the service in the foreground, so that
+    // resuming is quick and is allowed to reopen the mic while the app is off screen.
+    private fun setPaused(value: Boolean) {
+        if (paused == value) return
+        Log.d(TAG, if (value) "pausing" else "resuming")
+        paused = value
+        micStatus = ""
+        delayStatus = ""
+        if (value) {
+            stopListening()
+            watchdog.removeCallbacks(pcmWatchdogRunnable)
+            lastEntryFinalized = true
+        }
+        // Also clears an engine error left over from before the pause.
+        onConnectionState(if (glassesConnected) "CONNECTED" else "DISCONNECTED")
+        if (!value) startListening()
+        if (glassesConnected) {
+            applyGlassesMic()
+            try {
+                sdk.displayText(getString(if (value) R.string.status_paused else R.string.display_resumed))
+                scheduleDisplayClear()
+            } catch (e: Exception) { Log.w(TAG, "pause display: ${e.message}") }
+        }
+        PauseTileService.refresh(this)
+    }
+
+    /** Streams from the glasses mic only while it is the one in use. */
+    private fun applyGlassesMic() {
+        val enabled = !usePhoneMic && !paused
+        try {
+            sdk.setMicState(enabled = enabled, useGlassesMic = true)
+        } catch (e: Exception) { Log.w(TAG, "glasses mic: ${e.message}") }
+        if (enabled) {
+            pcmEverReceived = false
+            armPcmWatchdog()
+        }
     }
 
     private fun startPhoneMic(device: AudioDeviceInfo?) {
@@ -241,11 +308,10 @@ class TranscribeService : LifecycleService() {
         try { unregisterReceiver(btStateReceiver) } catch (e: Exception) { Log.w(TAG, "unregister: ${e.message}") }
         try { scanSession?.stop() } catch (e: Exception) { Log.w(TAG, "scan stop: ${e.message}") }
         try { sdk.close() } catch (e: Exception) { Log.w(TAG, "sdk close: ${e.message}") }
-        externalMic?.stop()
-        externalMic = null
-        phoneMic?.stop()
-        phoneMic = null
-        speech.stop()
+        stopListening()
+        running = false
+        paused = false
+        PauseTileService.refresh(this)
         closeLogFile()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -328,13 +394,7 @@ class TranscribeService : LifecycleService() {
                     sdk.setScreenDisabled(false)
                     sdk.clearDisplay()
                 } catch (e: Exception) { Log.w(TAG, "display: ${e.message}") }
-                if (usePhoneMic) {
-                    // Explicitly turn the glasses mic off so nothing streams over BLE.
-                    try { sdk.setMicState(enabled = false, useGlassesMic = true) } catch (_: Exception) {}
-                } else {
-                    sdk.setMicState(enabled = true, useGlassesMic = true)
-                    armPcmWatchdog()
-                }
+                applyGlassesMic()
                 // SDK sends "MentraOS Connected" to the glasses just after onGlassesChanged
                 // fires. Overwrite it with our app name briefly, then let the auto-clear
                 // timer take it away so the display is ready for transcription.
@@ -352,7 +412,7 @@ class TranscribeService : LifecycleService() {
         }
 
         override fun onMicPcm(event: MicPcmEvent) {
-            if (usePhoneMic) return // Ignore any BLE audio when phone mic is authoritative
+            if (usePhoneMic || paused) return // Ignore any BLE audio when phone mic is authoritative
             if (!pcmEverReceived) {
                 pcmEverReceived = true
                 watchdog.removeCallbacks(pcmWatchdogRunnable)
@@ -390,6 +450,7 @@ class TranscribeService : LifecycleService() {
     }
 
     private fun onTranscription(text: String, isFinal: Boolean) {
+        if (paused) return // A result that was still in flight when the engine stopped
         latestText = text
         val elapsed = (System.currentTimeMillis() - sessionStartTime) / 1000
         lastTimestamp = String.format("%02d:%02d:%02d", elapsed / 3600, (elapsed % 3600) / 60, elapsed % 60)
@@ -481,11 +542,16 @@ class TranscribeService : LifecycleService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val pauseIntent = PendingIntent.getService(
+            this, 0, togglePauseIntent(this),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(contentText)
+            .setContentText(if (paused) getString(R.string.notif_paused) else contentText)
             .setContentIntent(tapIntent)
+            .addAction(0, getString(if (paused) R.string.resume_label else R.string.pause_label), pauseIntent)
             .setOngoing(true)
             .build()
     }

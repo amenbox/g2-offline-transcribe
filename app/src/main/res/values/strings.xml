@@ -12,6 +12,12 @@
     <string name="force_stop_to_hub">終了</string>
     <string name="status_needs_reset">G2 をケースで開け直してください</string>
     <string name="notif_needs_reset">G2 をケースで開け直してください</string>
+    <string name="pause_label">一時停止</string>
+    <string name="resume_label">再開</string>
+    <string name="display_resumed">再開しました</string>
+    <string name="notif_paused">一時停止中（マイクと認識を止めています）</string>
+    <string name="tile_label">G2字幕</string>
+    <string name="tile_not_running">アプリを開く</string>
     <string name="stop_label">■ 停止</string>
     <string name="logs_title">ログ一覧</string>
     <string name="pref_open_logs">ログを見る</string>

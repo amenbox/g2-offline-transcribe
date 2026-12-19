@@ -58,6 +58,17 @@
         android:clipToPadding="false"
         android:paddingBottom="8dp" />
 
+    <!-- Pause / resume: releases the mic and the speech engine to save battery -->
+    <Button
+        android:id="@+id/pauseButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="20dp"
+        android:backgroundTint="#1F5C3D"
+        android:textColor="#FFFFFF"
+        android:textAllCaps="false"
+        android:text="@string/pause_label" />
+
     <!-- Bottom bar: stop + exit -->
     <LinearLayout
         android:layout_width="match_parent"
