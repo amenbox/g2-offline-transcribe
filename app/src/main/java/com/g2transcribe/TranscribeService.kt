@@ -16,6 +16,7 @@ import android.media.AudioDeviceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -120,6 +121,15 @@ class TranscribeService : LifecycleService() {
     private val singleTapRunnable = Runnable { clearSession() }
     private val pauseMessageRunnable = Runnable { showPauseMessage() }
     private var lastDoubleTapAt = 0L
+
+    // The SDK sends the glasses a heartbeat every 5 s from a timer that stands still while the
+    // CPU sleeps, and the glasses then announce a lost connection. Recording keeps the CPU
+    // awake by itself; while paused nothing else does.
+    private val wakeLock by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "g2transcribe:glasses")
+            .apply { setReferenceCounted(false) }
+    }
     private var logWriter: FileWriter? = null
     private val timestampFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     private val sessionStartTime = System.currentTimeMillis()
@@ -400,6 +410,7 @@ class TranscribeService : LifecycleService() {
         running = false
         // After closing the SDK, which may still report a disconnect.
         watchdog.removeCallbacks(connectRunnable)
+        if (wakeLock.isHeld) wakeLock.release()
         paused = false
         PauseTileService.refresh(this)
         closeLogFile()
@@ -483,6 +494,7 @@ class TranscribeService : LifecycleService() {
             val nowConnected = glasses.connected
             if (nowConnected && !glassesConnected) {
                 glassesConnected = true
+                wakeLock.acquire()
                 needsCaseReset = false
                 watchdog.removeCallbacks(connectRunnable)
                 sdk.getDefaultDevice()?.takeIf { it.model == DeviceModel.G2 }?.let {
@@ -512,6 +524,8 @@ class TranscribeService : LifecycleService() {
                 }, 1200)
             } else if (!nowConnected && glassesConnected) {
                 glassesConnected = false
+                // Long enough for the quick retries; glasses that stay away may let the CPU sleep.
+                wakeLock.acquire(ATTEMPT_TIMEOUT_MS * FAST_ATTEMPTS)
                 connectTimeStatus = ""
                 onConnectionState("DISCONNECTED")
                 connectStartedAt = SystemClock.elapsedRealtime()
