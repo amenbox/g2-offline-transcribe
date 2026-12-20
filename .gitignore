@@ -20,6 +20,7 @@ local.properties
 
 # haas-gguf binary, built by tools/build-haas-gguf.sh
 /app/src/main/jniLibs/
+/app/src/main/assets/licenses/
 
 # Claude Code (local dev tooling, design notes)
 .claude/

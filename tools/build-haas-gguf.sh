@@ -35,4 +35,10 @@ cmake --build "$work/build" --target haas-gguf -j
 
 mkdir -p "$out"
 cp "$(find "$work/build" -type f -name haas-gguf | head -1)" "$out/libhaas_gguf.so"
+
+# Both licenses ask for their text to be passed on with the binary.
+licenses="$root/app/src/main/assets/licenses"
+mkdir -p "$licenses"
+cp "$work/src/LICENSE" "$licenses/Haas-ASR.txt"
+cp "$work/build/_deps/ggml-src/LICENSE" "$licenses/ggml.txt"
 echo "built $out/libhaas_gguf.so"

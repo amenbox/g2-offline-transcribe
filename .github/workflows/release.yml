@@ -1,0 +1,67 @@
+name: Release
+
+# Builds the APK that is published under Releases and prepares a DRAFT release with it.
+# Publishing the draft is left to a person.
+#
+# Needs the secret RELEASE_KEYSTORE_BASE64: the debug.keystore that signed the earlier
+# releases, base64-encoded. Android only installs an update signed with the same key.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, e.g. 2.0 (needs .github/release-notes/v<version>.md)'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      # The last release built outside this workflow; its signature is the reference.
+      REFERENCE_TAG: v1.6
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the version
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "::error::Bad version"; exit 1; }
+          test -f ".github/release-notes/v$VERSION.md" || { echo "::error::No release notes"; exit 1; }
+          grep -qF "versionName \"$VERSION\"" app/build.gradle \
+            || { echo "::error::versionName in app/build.gradle is not $VERSION"; exit 1; }
+      - name: Install the signing key
+        env:
+          KEYSTORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE" || { echo "::error::Secret RELEASE_KEYSTORE_BASE64 is not set"; exit 1; }
+          mkdir -p ~/.android
+          # Where the Android Gradle plugin looks for the key of debug builds.
+          printf %s "$KEYSTORE" | base64 -di > ~/.android/debug.keystore
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build haas-gguf
+        run: |
+          command -v ninja || { sudo apt-get update -q; sudo apt-get install -y -q ninja-build; }
+          ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}" tools/build-haas-gguf.sh
+      - name: Build APK
+        run: sh ./gradlew assembleDebug
+      - name: Check that it updates the earlier releases
+        run: |
+          gh release download "$REFERENCE_TAG" --pattern app-debug.apk --dir reference
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          cert() { "$apksigner" verify --print-certs "$1" | grep -m1 'certificate SHA-256 digest'; }
+          new=$(cert app/build/outputs/apk/debug/app-debug.apk)
+          old=$(cert reference/app-debug.apk)
+          echo "new: $new"; echo "old: $old"
+          test -n "$new" && test "$new" = "$old" \
+            || { echo "::error::Signed with a different key than $REFERENCE_TAG"; exit 1; }
+      - name: Create the draft release
+        run: |
+          gh release create "v$VERSION" app/build/outputs/apk/debug/app-debug.apk \
+            --draft --target "$GITHUB_SHA" --title "v$VERSION 文字起こしくん" \
+            --notes-file ".github/release-notes/v$VERSION.md"
