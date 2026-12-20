@@ -25,6 +25,12 @@
     <string name="logs_empty">保存されたログはありません</string>
     <string name="logs_delete_all">全部削除</string>
     <string name="logs_delete_one">削除</string>
+    <string name="logs_export">書き出し</string>
+    <string name="logs_export_all">全部を1つのテキストに書き出し</string>
+    <string name="logs_export_save">スマホに保存</string>
+    <string name="logs_export_share">ほかのアプリに共有</string>
+    <string name="logs_export_saved">保存しました</string>
+    <string name="logs_export_failed">書き出せませんでした</string>
     <string name="logs_delete_one_title">このログを削除しますか？</string>
     <string name="logs_delete_all_title">すべてのログを削除しますか？</string>
     <string name="logs_delete_all_message">%1$d 件のログファイルを削除します。元に戻せません。</string>

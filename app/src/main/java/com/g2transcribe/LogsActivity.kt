@@ -1,6 +1,8 @@
 package com.g2transcribe
 
 import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.text.format.DateUtils
 import android.view.ViewGroup
@@ -8,18 +10,31 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import java.io.File
+import java.io.IOException
 
 /**
  * Lists transcript log files written by [TranscribeService] when the "save log"
  * preference is enabled. Tap a file to view; long-press to delete a single file;
- * use the "全部削除" button to clear all at once.
+ * use the "全部削除" button to clear all at once. One log or all of them can be exported
+ * as a text file, saved to a chosen place or shared with another app.
  */
 class LogsActivity : AppCompatActivity() {
 
     private lateinit var listContainer: LinearLayout
     private lateinit var deleteAllButton: Button
+    private lateinit var exportAllButton: Button
+
+    // The export waiting for the user to pick where to save it.
+    private var exportName: String? = null
+    private val saveExport =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+            if (uri != null) writeExportTo(uri)
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +50,16 @@ class LogsActivity : AppCompatActivity() {
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(0, 0, 0, 16)
         })
+
+        exportName = savedInstanceState?.getString(STATE_EXPORT_NAME)
+
+        exportAllButton = Button(this).apply {
+            text = getString(R.string.logs_export_all)
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xFF1F3D5C.toInt())
+            setOnClickListener { export(logFiles(), "文字起こし_全ログ.txt") }
+        }
+        root.addView(exportAllButton)
 
         deleteAllButton = Button(this).apply {
             text = getString(R.string.logs_delete_all)
@@ -71,7 +96,9 @@ class LogsActivity : AppCompatActivity() {
     private fun rebuildList() {
         listContainer.removeAllViews()
         val files = logFiles()
-        deleteAllButton.visibility = if (files.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+        val buttons = if (files.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
+        deleteAllButton.visibility = buttons
+        exportAllButton.visibility = buttons
 
         if (files.isEmpty()) {
             listContainer.addView(TextView(this).apply {
@@ -125,8 +152,81 @@ class LogsActivity : AppCompatActivity() {
             .setTitle(file.nameWithoutExtension)
             .setView(sv)
             .setPositiveButton(getString(R.string.dialog_close), null)
+            .setNegativeButton(getString(R.string.logs_export)) { _, _ ->
+                export(listOf(file), "文字起こし_${file.name}")
+            }
             .setNeutralButton(getString(R.string.logs_delete_one)) { _, _ -> confirmDeleteOne(file) }
             .show()
+    }
+
+    // ---- Export ----
+
+    private fun exportFile(name: String) = File(File(cacheDir, "export"), name)
+
+    /** Puts [files] into one text file, oldest first, and asks what to do with it. */
+    private fun export(files: List<File>, name: String) {
+        val target = exportFile(name)
+        try {
+            target.parentFile?.deleteRecursively() // Conversations shouldn't pile up in the cache
+            target.parentFile?.mkdirs()
+            target.bufferedWriter().use { out ->
+                files.sortedBy { it.name }.forEach { file ->
+                    val body = file.readText()
+                    if (body.isBlank()) return@forEach
+                    out.write("■ ${file.nameWithoutExtension}\n")
+                    out.write(body.trimEnd() + "\n\n")
+                }
+            }
+        } catch (e: IOException) {
+            showExportError(e)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.logs_export))
+            .setItems(arrayOf(getString(R.string.logs_export_save), getString(R.string.logs_export_share))) { _, which ->
+                if (which == 0) {
+                    exportName = name
+                    saveExport.launch(name)
+                } else {
+                    share(target)
+                }
+            }
+            .setNegativeButton(getString(R.string.dialog_cancel), null)
+            .show()
+    }
+
+    private fun writeExportTo(uri: Uri) {
+        val source = exportFile(exportName ?: return)
+        try {
+            val output = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("no stream")
+            output.use { out -> source.inputStream().use { it.copyTo(out) } }
+            Toast.makeText(this, R.string.logs_export_saved, Toast.LENGTH_SHORT).show()
+        } catch (e: IOException) {
+            showExportError(e)
+        }
+    }
+
+    private fun share(file: File) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.export", file)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = android.content.ClipData.newRawUri(null, uri)
+        startActivity(Intent.createChooser(send, null))
+    }
+
+    private fun showExportError(e: IOException) {
+        AlertDialog.Builder(this)
+            .setTitle(getString(R.string.logs_export_failed))
+            .setMessage(e.message)
+            .setPositiveButton(getString(R.string.dialog_close), null)
+            .show()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_EXPORT_NAME, exportName)
     }
 
     private fun confirmDeleteOne(file: File) {
@@ -152,5 +252,9 @@ class LogsActivity : AppCompatActivity() {
             }
             .setNegativeButton(getString(R.string.dialog_cancel), null)
             .show()
+    }
+
+    companion object {
+        private const val STATE_EXPORT_NAME = "export_name"
     }
 }
