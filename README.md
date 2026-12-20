@@ -25,11 +25,11 @@ Even Realities G2 用の「文字起こし専用」Android アプリ。
 
 スマホ単体で入れる場合：
 
-1. スマホのブラウザで Releases ページを開いて `app-debug.apk` をダウンロード
+1. スマホのブラウザで Releases ページを開いて `mojiokoshi-kun-v○.○.apk` をダウンロード
 2. Android の設定でブラウザ（またはファイルマネージャ）に「不明なアプリのインストール」を許可
 3. ダウンロードした APK をタップしてインストール
 
-PC 経由なら `adb install app-debug.apk` でも入ります。
+PC 経由なら `adb install mojiokoshi-kun-v○.○.apk` でも入ります。
 
 > debug 署名でビルドされた APK です。Google Play 公開や正式配布用ではありません。個人用途で使う範囲ならこのまま動きます。
 

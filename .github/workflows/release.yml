@@ -67,6 +67,8 @@ jobs:
             || { echo "::error::Signed with a different key than $REFERENCE_TAG"; exit 1; }
       - name: Create the draft release
         run: |
-          gh release create "v$VERSION" app/build/outputs/apk/debug/app-debug.apk \
+          apk="mojiokoshi-kun-v$VERSION.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          gh release create "v$VERSION" "$apk" \
             --draft --target "$GITHUB_SHA" --title "v$VERSION 文字起こしくん" \
             --notes-file ".github/release-notes/v$VERSION.md"
