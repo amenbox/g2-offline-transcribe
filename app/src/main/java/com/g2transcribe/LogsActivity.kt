@@ -6,7 +6,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.format.DateUtils
 import android.view.ViewGroup
+import android.view.Gravity
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -16,18 +18,23 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Lists transcript log files written by [TranscribeService] when the "save log"
  * preference is enabled. Tap a file to view; long-press to delete a single file;
- * use the "全部削除" button to clear all at once. One log or all of them can be exported
- * as a text file, saved to a chosen place or shared with another app.
+ * use the "全部削除" button to clear all at once. The ticked logs can be
+ * exported as one text file, saved to a chosen place or shared with another app.
  */
 class LogsActivity : AppCompatActivity() {
 
     private lateinit var listContainer: LinearLayout
     private lateinit var deleteAllButton: Button
-    private lateinit var exportAllButton: Button
+    private lateinit var selectAllButton: Button
+    private lateinit var exportButton: Button
+    private val selected = mutableSetOf<String>() // File names
 
     // The export waiting for the user to pick where to save it.
     private var exportName: String? = null
@@ -53,13 +60,25 @@ class LogsActivity : AppCompatActivity() {
 
         exportName = savedInstanceState?.getString(STATE_EXPORT_NAME)
 
-        exportAllButton = Button(this).apply {
-            text = getString(R.string.logs_export_all)
+        savedInstanceState?.getStringArrayList(STATE_SELECTED)?.let { selected.addAll(it) }
+
+        selectAllButton = Button(this).apply {
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundColor(0xFF333333.toInt())
+            setOnClickListener {
+                val names = logFiles().map { it.name }
+                if (selected.containsAll(names)) selected.clear() else selected.addAll(names)
+                rebuildList()
+            }
+        }
+        root.addView(selectAllButton)
+
+        exportButton = Button(this).apply {
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundColor(0xFF1F3D5C.toInt())
-            setOnClickListener { export(logFiles(), "文字起こし_全ログ.txt") }
+            setOnClickListener { export(logFiles().filter { it.name in selected }) }
         }
-        root.addView(exportAllButton)
+        root.addView(exportButton)
 
         deleteAllButton = Button(this).apply {
             text = getString(R.string.logs_delete_all)
@@ -98,7 +117,10 @@ class LogsActivity : AppCompatActivity() {
         val files = logFiles()
         val buttons = if (files.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
         deleteAllButton.visibility = buttons
-        exportAllButton.visibility = buttons
+        selectAllButton.visibility = buttons
+        exportButton.visibility = buttons
+        selected.retainAll(files.map { it.name }.toSet())
+        updateSelectionButtons(files.size)
 
         if (files.isEmpty()) {
             listContainer.addView(TextView(this).apply {
@@ -109,7 +131,33 @@ class LogsActivity : AppCompatActivity() {
             })
             return
         }
-        files.forEach { file -> listContainer.addView(buildFileRow(file)) }
+        files.forEach { file ->
+            listContainer.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(buildCheckBox(file, files.size))
+                addView(buildFileRow(file), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            })
+        }
+    }
+
+    private fun buildCheckBox(file: File, total: Int) = CheckBox(this).apply {
+        contentDescription = file.nameWithoutExtension
+        buttonTintList = android.content.res.ColorStateList.valueOf(0xFF5CFF9D.toInt())
+        isChecked = file.name in selected
+        setOnCheckedChangeListener { _, checked ->
+            if (checked) selected.add(file.name) else selected.remove(file.name)
+            updateSelectionButtons(total)
+        }
+    }
+
+    private fun updateSelectionButtons(total: Int) {
+        selectAllButton.setText(
+            if (selected.size == total) R.string.logs_select_none else R.string.logs_select_all
+        )
+        exportButton.isEnabled = selected.isNotEmpty()
+        exportButton.alpha = if (selected.isEmpty()) 0.4f else 1f
+        exportButton.text = getString(R.string.logs_export_selected, selected.size)
     }
 
     private fun buildFileRow(file: File): TextView {
@@ -153,7 +201,7 @@ class LogsActivity : AppCompatActivity() {
             .setView(sv)
             .setPositiveButton(getString(R.string.dialog_close), null)
             .setNegativeButton(getString(R.string.logs_export)) { _, _ ->
-                export(listOf(file), "文字起こし_${file.name}")
+                export(listOf(file))
             }
             .setNeutralButton(getString(R.string.logs_delete_one)) { _, _ -> confirmDeleteOne(file) }
             .show()
@@ -164,7 +212,12 @@ class LogsActivity : AppCompatActivity() {
     private fun exportFile(name: String) = File(File(cacheDir, "export"), name)
 
     /** Puts [files] into one text file, oldest first, and asks what to do with it. */
-    private fun export(files: List<File>, name: String) {
+    private fun export(files: List<File>) {
+        // A single log is named after when it was recorded, several after when they are exported.
+        val name = files.singleOrNull()?.let { "文字起こし_${it.name}" } ?: run {
+            val now = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.getDefault()).format(Date())
+            "文字起こし_${now}_${files.size}件.txt"
+        }
         val target = exportFile(name)
         try {
             target.parentFile?.deleteRecursively() // Conversations shouldn't pile up in the cache
@@ -227,6 +280,7 @@ class LogsActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_EXPORT_NAME, exportName)
+        outState.putStringArrayList(STATE_SELECTED, ArrayList(selected))
     }
 
     private fun confirmDeleteOne(file: File) {
@@ -256,5 +310,6 @@ class LogsActivity : AppCompatActivity() {
 
     companion object {
         private const val STATE_EXPORT_NAME = "export_name"
+        private const val STATE_SELECTED = "selected"
     }
 }

@@ -26,7 +26,9 @@
     <string name="logs_delete_all">全部削除</string>
     <string name="logs_delete_one">削除</string>
     <string name="logs_export">書き出し</string>
-    <string name="logs_export_all">全部を1つのテキストに書き出し</string>
+    <string name="logs_export_selected">選んだログを書き出し（%1$d件）</string>
+    <string name="logs_select_all">すべて選択</string>
+    <string name="logs_select_none">選択を解除</string>
     <string name="logs_export_save">スマホに保存</string>
     <string name="logs_export_share">ほかのアプリに共有</string>
     <string name="logs_export_saved">保存しました</string>
