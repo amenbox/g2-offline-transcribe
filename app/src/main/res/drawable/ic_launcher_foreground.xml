@@ -1,11 +1,18 @@
-<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Simple "T" for Transcribe on black background -->
+    <!-- 文, with its top dot drawn as a sound wave -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M36,32 L72,32 L72,40 L58,40 L58,76 L50,76 L50,40 L36,40 Z" />
+        android:pathData="M42,30V36 M66,30V36"
+        android:strokeWidth="6.4"
+        android:strokeColor="#8C5CFF9D"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M54,25V36 M29,45H79 M67,45C63,61 51,74 31,82 M41,45C45,61 57,74 77,82"
+        android:strokeWidth="6.4"
+        android:strokeColor="#5CFF9D"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>
