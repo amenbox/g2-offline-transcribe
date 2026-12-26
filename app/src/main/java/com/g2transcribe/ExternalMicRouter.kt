@@ -21,6 +21,8 @@ class ExternalMicRouter(
     private val onMicChanged: (AudioDeviceInfo?) -> Unit,
 ) {
     private val audio = context.getSystemService(AudioManager::class.java)
+    private val jabraHook = JabraHook(context)
+    private var hookActive = false
     private val handler = Handler(Looper.getMainLooper())
     private var started = false
     private var routed = false
@@ -52,6 +54,7 @@ class ExternalMicRouter(
         audio.unregisterAudioDeviceCallback(deviceCallback)
         handler.removeCallbacks(rerouteRunnable)
         releaseCallLink()
+        if (hookActive) { hookActive = false; jabraHook.endCall() }
     }
 
     // One physical device shows up as several add/remove events in quick succession.
@@ -81,6 +84,9 @@ class ExternalMicRouter(
             Log.i(TAG, "external mic: ${mic?.productName} (type ${mic?.type})")
             MicTrace.event("マイク決定（開き直す）→ ${MicTrace.describe(mic)}")
             onMicChanged(mic)
+            val usbJabra = mic != null && mic.type in USB_TYPES && mic.productName.contains("jabra", ignoreCase = true)
+            if (usbJabra && !hookActive) { hookActive = true; jabraHook.startCall() }
+            else if (!usbJabra && hookActive) { hookActive = false; jabraHook.endCall() }
         }
     }
 
