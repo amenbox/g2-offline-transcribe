@@ -87,7 +87,7 @@ class HaasSpeechEngine(
         private var worstDelay = 0f
         private var lastReportAt = 0L
 
-        override fun onReady() { Log.i(TAG, "model ready") }
+        override fun onReady() { Log.i(TAG, "model ready"); MicTrace.event("Haasの準備完了") }
         override fun onDraft(text: String) { listener.onPartial(text) }
         override fun onCommitted(text: String) { listener.onFinal(text) }
         override fun onDelay(seconds: Float) {

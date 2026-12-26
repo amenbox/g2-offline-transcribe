@@ -28,8 +28,14 @@ class ExternalMicRouter(
     private val rerouteRunnable = Runnable { route() }
 
     private val deviceCallback = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = scheduleReroute()
-        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = scheduleReroute()
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            MicTrace.event("機器追加: ${added.joinToString { (if (it.isSource) "入力 " else "出力 ") + MicTrace.describe(it) }}")
+            scheduleReroute()
+        }
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            MicTrace.event("機器削除: ${removed.joinToString { (if (it.isSource) "入力 " else "出力 ") + MicTrace.describe(it) }}")
+            scheduleReroute()
+        }
     }
 
     fun start() {
@@ -56,7 +62,9 @@ class ExternalMicRouter(
 
     private fun route() {
         if (!started) return
-        val mic = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        val inputs = audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+        MicTrace.event("マイク選び 入力一覧=${inputs.joinToString { MicTrace.describe(it) }} mode=${audio.mode}")
+        val mic = inputs
             .filter { it.type in USB_TYPES || it.type in BLUETOOTH_TYPES }
             // Prefer a Jabra by name: hearing aids and earbuds can be connected too.
             .minByOrNull { mic ->
@@ -66,10 +74,12 @@ class ExternalMicRouter(
 
         if (mic != null && mic.type in BLUETOOTH_TYPES) requestCallLink(mic) else releaseCallLink()
 
+        if (routed && mic?.id == currentId) MicTrace.event("同じマイクなのでそのまま")
         if (!routed || mic?.id != currentId) {
             routed = true
             currentId = mic?.id
             Log.i(TAG, "external mic: ${mic?.productName} (type ${mic?.type})")
+            MicTrace.event("マイク決定（開き直す）→ ${MicTrace.describe(mic)}")
             onMicChanged(mic)
         }
     }

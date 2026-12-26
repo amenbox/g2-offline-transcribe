@@ -83,7 +83,7 @@ class TranscribeService : LifecycleService() {
 
         /** Connection state plus mic and recognition delay, for the phone screen. */
         fun statusLine(): String =
-            listOf(if (paused) "一時停止中" else "", connectionStatus, connectTimeStatus, micStatus, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
+            listOf(if (paused) "一時停止中" else "", connectionStatus, connectTimeStatus, micStatus, MicTrace.summary, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
 
         val transcriptHistory: MutableList<TranscriptEntry> =
             Collections.synchronizedList(mutableListOf())
@@ -206,6 +206,8 @@ class TranscribeService : LifecycleService() {
         speech.start()
 
         if (useExternalMic) {
+            MicTrace.onChanged = { uiUpdateCallback?.invoke(statusLine(), "", false) }
+            MicTrace.begin(applicationContext, "聞き取り開始")
             externalMic = ExternalMicRouter(applicationContext) { onExternalMicChanged(it) }
                 .also { it.start() }
         } else if (usePhoneMic) {
@@ -259,7 +261,7 @@ class TranscribeService : LifecycleService() {
         }
         // Also clears an engine error left over from before the pause.
         onConnectionState(if (glassesConnected) "CONNECTED" else "DISCONNECTED")
-        if (!value) startListening()
+        if (!value) { tracedFirstText = false; startListening() }
         if (glassesConnected) {
             applyGlassesMic()
             // The SDK redraws an empty page right after reporting a double tap, so wait for that.
@@ -574,8 +576,13 @@ class TranscribeService : LifecycleService() {
         uiUpdateCallback?.invoke(statusLine(), "", false)
     }
 
+    private var tracedFirstText = false
     private fun onTranscription(text: String, isFinal: Boolean) {
-        if (paused) return // A result that was still in flight when the engine stopped
+        if (paused) return
+        if (useExternalMic && !tracedFirstText && text.isNotBlank()) {
+            tracedFirstText = true
+            MicTrace.event("最初の字幕: $text")
+        } // A result that was still in flight when the engine stopped
         latestText = text
         val elapsed = (System.currentTimeMillis() - sessionStartTime) / 1000
         lastTimestamp = String.format("%02d:%02d:%02d", elapsed / 3600, (elapsed % 3600) / 60, elapsed % 60)
