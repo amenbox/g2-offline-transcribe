@@ -59,8 +59,6 @@ class PhoneMicSource(
         MicTrace.event("録音開始 状態=${rec.recordingState} 実際の経路=${MicTrace.describe(rec.routedDevice)}")
         thread = Thread({
             val buf = ByteArray(CHUNK_BYTES)
-            var gotData = false
-            var gotSound = false
             var chunks = 0
             var badReads = 0
             var levelLine = StringBuilder()
@@ -79,7 +77,7 @@ class PhoneMicSource(
                     if (badReads <= 5 || badReads % 50 == 0) MicTrace.event("read() 失敗 n=$n（${badReads}回目）")
                     continue
                 }
-                if (!gotData) { gotData = true; MicTrace.firstData() }
+                if (MicTrace.needData) MicTrace.firstData()
                 // Loudest sample of this 100 ms chunk, 0–32767.
                 var peak = 0
                 var i = 0
@@ -88,7 +86,7 @@ class PhoneMicSource(
                     if (v > peak) peak = v
                     i += 2
                 }
-                if (!gotSound && peak > 300) { gotSound = true; MicTrace.firstSound(peak) }
+                if (MicTrace.needSound && peak > 300) MicTrace.firstSound(peak)
                 // Levels for the first 30 s, one line per second.
                 if (chunks < 300) {
                     levelLine.append(peak).append(' ')

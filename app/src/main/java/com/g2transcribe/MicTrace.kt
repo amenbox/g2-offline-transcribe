@@ -25,11 +25,15 @@ object MicTrace {
     private var firstData = ""
     private var firstSound = ""
     var onChanged: (() -> Unit)? = null
+    /** Set by [begin]: the next data and the next real sound get timed again. */
+    @Volatile var needData = false
+    @Volatile var needSound = false
 
     @Synchronized
     fun begin(context: Context, why: String) {
         t0 = SystemClock.elapsedRealtime()
         opened = ""; firstData = ""; firstSound = ""
+        needData = true; needSound = true
         if (writer == null) {
             try {
                 val dir = File(context.getExternalFilesDir(null), "logs").apply { mkdirs() }
@@ -47,9 +51,12 @@ object MicTrace {
     @Synchronized
     fun event(text: String) = write("${elapsed()}s  $text")
 
+    /** On resume, the mic was never closed. */
+    fun keptOpen() { opened = "継続"; updateSummary() }
+
     fun opened() { opened = elapsed(); event("録音を開いた"); updateSummary() }
-    fun firstData() { firstData = elapsed(); event("最初のデータが届いた"); updateSummary() }
-    fun firstSound(level: Int) { firstSound = elapsed(); event("最初の音（無音でない）が届いた level=$level"); updateSummary() }
+    fun firstData() { needData = false; firstData = elapsed(); event("最初のデータが届いた"); updateSummary() }
+    fun firstSound(level: Int) { needSound = false; firstSound = elapsed(); event("最初の音（無音でない）が届いた level=$level"); updateSummary() }
 
     fun describe(d: AudioDeviceInfo?): String =
         if (d == null) "なし" else "${d.productName}(type=${d.type} id=${d.id} addr=${d.address})"

@@ -252,16 +252,29 @@ class TranscribeService : LifecycleService() {
         if (paused == value) return
         Log.d(TAG, if (value) "pausing" else "resuming")
         paused = value
-        micStatus = ""
         delayStatus = ""
+        // The mic and the speech engine keep running through a pause: starting them again took
+        // seconds (the model has to be reloaded once the phone has dropped it from memory).
+        // Only the audio is held back while paused.
         if (value) {
-            stopListening()
             watchdog.removeCallbacks(pcmWatchdogRunnable)
             lastEntryFinalized = true
+            speech.feedSilence(1.5f) // finish off the sentence that was cut by the pause
+            MicTrace.event("一時停止（マイクと認識は動かしたまま）")
         }
         // Also clears an engine error left over from before the pause.
         onConnectionState(if (glassesConnected) "CONNECTED" else "DISCONNECTED")
-        if (!value) { tracedFirstText = false; startListening() }
+        if (!value) {
+            tracedFirstText = false
+            if (speech.isRunning) {
+                if (useExternalMic) { MicTrace.begin(applicationContext, "再開"); MicTrace.keptOpen() }
+            } else {
+                // The engine had failed: start everything over.
+                micStatus = ""
+                stopListening()
+                startListening()
+            }
+        }
         if (glassesConnected) {
             applyGlassesMic()
             // The SDK redraws an empty page right after reporting a double tap, so wait for that.
@@ -285,7 +298,8 @@ class TranscribeService : LifecycleService() {
 
     private fun startPhoneMic(device: AudioDeviceInfo?) {
         phoneMic?.stop()
-        phoneMic = PhoneMicSource(device) { pcm -> speech.acceptAudio(pcm) }.also { it.start() }
+        // While paused the mic stays open and its audio is dropped, so resuming is instant.
+        phoneMic = PhoneMicSource(device) { pcm -> if (!paused) speech.acceptAudio(pcm) }.also { it.start() }
     }
 
     /** Switches to the external mic, or to the phone's own while none is connected. */
