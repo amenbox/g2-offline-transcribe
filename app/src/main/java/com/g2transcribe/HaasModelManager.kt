@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -71,33 +73,54 @@ object HaasModelManager {
         File(context.filesDir, "sensevoice").deleteRecursively()
     }
 
+    // Leaving the settings screen and coming back could start a second download while the
+    // first was still writing, and two writers on one .part file break it.
+    private val downloadLock = Mutex()
+
     /** Downloads the model, continuing a previous partial download if there is one. */
     suspend fun download(
         context: Context,
         onProgress: (done: Long, total: Long) -> Unit,
-    ): Result = withContext(Dispatchers.IO) {
+    ): Result = withContext(Dispatchers.IO) { downloadLock.withLock {
         modelDir(context).mkdirs()
         val target = modelFile(context)
         val part = File(target.path + ".part")
         try {
-            fetch(MODEL_URL, part, onProgress)
-            if (part.renameTo(target)) Result.Success
-            else Result.Failure("リネーム失敗")
+            val total = fetch(MODEL_URL, part, onProgress)
+            when {
+                // The connection can end early without an error: keep the part to resume from.
+                total > 0 && part.length() != total -> Result.Failure(
+                    "途中で切れました（${part.length() shr 20}/${total shr 20}MB）\n\nもう一度押すと続きから再開します。"
+                )
+                part.renameTo(target) -> Result.Success
+                // Another run may already have finished and renamed it.
+                !part.exists() && target.exists() && (total <= 0 || target.length() == total) -> Result.Success
+                else -> {
+                    target.delete()
+                    if (part.renameTo(target)) Result.Success
+                    else Result.Failure("保存に失敗しました。もう一度押してください。")
+                }
+            }
         } catch (e: IOException) {
             Log.w(TAG, "download failed", e)
             Result.Failure(
                 "通信エラー: ${e.message}\n\nもう一度押すと続きから再開します。"
             )
         }
-    }
+    } }
 
-    private suspend fun fetch(url: String, part: File, onProgress: (Long, Long) -> Unit) {
+    /** Returns the full size of the file, or 0 if the server did not say. */
+    private suspend fun fetch(url: String, part: File, onProgress: (Long, Long) -> Unit): Long {
         val have = part.length()
         val request = Request.Builder().url(url)
             .apply { if (have > 0) header("Range", "bytes=$have-") }
             .build()
         httpClient.newCall(request).execute().use { response ->
             if (response.code == 416) {
+                // "bytes */TOTAL": the part may already be the whole file (an earlier run
+                // finished downloading but did not get to rename it).
+                val full = response.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
+                if (full != null && full == have) return full
                 // Nothing left to send, or the file on the server changed: start over next time.
                 part.delete()
                 throw IOException("HTTP 416")
@@ -107,7 +130,8 @@ object HaasModelManager {
             // A server that ignores Range answers 200 with the whole file.
             val resumed = response.code == 206
             var done = if (resumed) have else 0L
-            val total = done + body.contentLength()
+            val length = body.contentLength()
+            val total = if (length >= 0) done + length else 0L
             FileOutputStream(part, resumed).use { output ->
                 body.byteStream().use { input ->
                     val buf = ByteArray(64 * 1024)
@@ -125,6 +149,7 @@ object HaasModelManager {
                     }
                 }
             }
+            return total
         }
     }
 }
