@@ -33,7 +33,6 @@
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
-    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <!-- Detect competitor apps that grab the G2 BLE connection -->
     <queries>
