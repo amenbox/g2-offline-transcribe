@@ -29,7 +29,6 @@ class HaasSpeechEngine(
 
     private var thread: Thread? = null
     @Volatile private var running = false
-    val isRunning get() = running
     @Volatile private var live: HaasLiveProcess? = null
 
     fun start() {
@@ -105,12 +104,6 @@ class HaasSpeechEngine(
         if (!running) return
         val shorts = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         live?.feed(FloatArray(shorts.remaining()) { shorts.get(it) / 32768f })
-    }
-
-    /** Feeds silence so the sentence in progress is finished off. */
-    fun feedSilence(seconds: Float) {
-        if (!running) return
-        live?.feed(FloatArray((seconds * 16000).toInt()))
     }
 
     fun stop() {

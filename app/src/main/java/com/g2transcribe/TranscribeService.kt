@@ -186,6 +186,20 @@ class TranscribeService : LifecycleService() {
 
     /** Creates the speech engine and opens the phone-side mic, if one is used. */
     private fun startListening() {
+        startEngine()
+
+        if (useExternalMic) {
+            MicTrace.onChanged = { uiUpdateCallback?.invoke(statusLine(), "", false) }
+            MicTrace.begin(applicationContext, "聞き取り開始")
+            externalMic = ExternalMicRouter(applicationContext) { onExternalMicChanged(it) }
+                .also { it.start() }
+        } else if (usePhoneMic) {
+            startPhoneMic(null)
+        }
+    }
+
+    /** A fresh engine each time: a stopped one may still be winding down its process. */
+    private fun startEngine() {
         speech = HaasSpeechEngine(applicationContext, object : HaasSpeechEngine.Listener {
             override fun onPartial(text: String) = onTranscription(text, false)
             override fun onFinal(text: String) = onTranscription(text, true)
@@ -204,15 +218,6 @@ class TranscribeService : LifecycleService() {
             }
         })
         speech.start()
-
-        if (useExternalMic) {
-            MicTrace.onChanged = { uiUpdateCallback?.invoke(statusLine(), "", false) }
-            MicTrace.begin(applicationContext, "聞き取り開始")
-            externalMic = ExternalMicRouter(applicationContext) { onExternalMicChanged(it) }
-                .also { it.start() }
-        } else if (usePhoneMic) {
-            startPhoneMic(null)
-        }
     }
 
     /** Releases the mic and the speech engine, including the memory its model takes. */
@@ -253,27 +258,21 @@ class TranscribeService : LifecycleService() {
         Log.d(TAG, if (value) "pausing" else "resuming")
         paused = value
         delayStatus = ""
-        // The mic and the speech engine keep running through a pause: starting them again took
-        // seconds (the model has to be reloaded once the phone has dropped it from memory).
-        // Only the audio is held back while paused.
+        // The speech engine stops to save battery, but the phone-side mic stays open: closing it
+        // puts a Jabra back into mute, and then a resume heard nothing until its button was pressed.
+        // Its audio is dropped while paused.
         if (value) {
             watchdog.removeCallbacks(pcmWatchdogRunnable)
             lastEntryFinalized = true
-            speech.feedSilence(1.5f) // finish off the sentence that was cut by the pause
-            MicTrace.event("一時停止（マイクと認識は動かしたまま）")
+            speech.stop()
+            MicTrace.event("一時停止（認識を止め、マイクは開いたまま）")
         }
         // Also clears an engine error left over from before the pause.
         onConnectionState(if (glassesConnected) "CONNECTED" else "DISCONNECTED")
         if (!value) {
             tracedFirstText = false
-            if (speech.isRunning) {
-                if (useExternalMic) { MicTrace.begin(applicationContext, "再開"); MicTrace.keptOpen() }
-            } else {
-                // The engine had failed: start everything over.
-                micStatus = ""
-                stopListening()
-                startListening()
-            }
+            if (useExternalMic) { MicTrace.begin(applicationContext, "再開"); MicTrace.keptOpen() }
+            startEngine()
         }
         if (glassesConnected) {
             applyGlassesMic()
