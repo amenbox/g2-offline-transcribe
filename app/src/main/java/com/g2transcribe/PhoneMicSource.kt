@@ -26,9 +26,10 @@ class PhoneMicSource(
     private var recorder: AudioRecord? = null
 
     /**
-     * When the mic last delivered anything but digital silence (elapsedRealtime). A live mic in a
-     * quiet room still delivers a few units of noise; a muted Jabra, or a mic Android has blocked,
-     * delivers exact zeros, and a dead one nothing at all. Starts [START_GRACE_MS] in the future.
+     * When the mic last delivered a signal that moves at all (elapsedRealtime). A live mic in a
+     * quiet room still flickers by a few units. A muted Jabra repeats one value (0 when just
+     * opened, 1 when muted in use), a mic Android has blocked repeats 0, and a dead one delivers
+     * nothing. Starts [START_GRACE_MS] in the future.
      */
     @Volatile var lastSoundAt = SystemClock.elapsedRealtime() + START_GRACE_MS
         private set
@@ -67,13 +68,17 @@ class PhoneMicSource(
                     break
                 }
                 if (n <= 0) continue
-                if ((0 until n).any { buf[it] != 0.toByte() }) lastSoundAt = SystemClock.elapsedRealtime()
+                if (!isFlat(buf, n)) lastSoundAt = SystemClock.elapsedRealtime()
                 val out = if (n == buf.size) buf.copyOf() else buf.copyOf(n)
                 onPcm(out)
             }
         }, "PhoneMicPump").also { it.start() }
         Log.d(TAG, "Phone mic started ($SAMPLE_RATE Hz mono 16-bit)")
     }
+
+    /** Whether every 16-bit sample in the chunk has the same value. */
+    private fun isFlat(buf: ByteArray, n: Int): Boolean =
+        (2 until n).all { buf[it] == buf[it - 2] }
 
     fun stop() {
         if (!running) return

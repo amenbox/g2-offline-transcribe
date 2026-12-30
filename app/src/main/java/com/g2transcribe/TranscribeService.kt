@@ -335,7 +335,7 @@ class TranscribeService : LifecycleService() {
     // ---- No sound from the mic ----
 
     /**
-     * Warns while the external or phone mic delivers nothing but digital silence: muted, blocked
+     * Warns while the external or phone mic delivers a flat signal or none: muted, blocked
      * by Android, or dead. The glasses mic is left out; it has its own watchdog. Captions always
      * win over the warning, and recognition is not touched.
      */

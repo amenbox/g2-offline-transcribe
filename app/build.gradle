@@ -13,12 +13,14 @@ android {
         targetSdk 35
         versionCode 20
         versionName "2.0"
+        manifestPlaceholders.appLabel = '@string/app_name'
         ndk {
             abiFilters 'arm64-v8a'
         }
         // -Ptrial: a separate app that installs next to the regular one instead of over it.
         if (project.hasProperty('trial')) {
             applicationIdSuffix '.trial'
+            manifestPlaceholders.appLabel = '文字起こしくん（試験版）'
         }
     }
 
