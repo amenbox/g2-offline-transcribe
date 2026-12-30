@@ -64,6 +64,7 @@ class TranscribeService : LifecycleService() {
         private const val MIC_SILENT_MS = 3_000L
         // How long a caption or message stays before the mic warning may replace it.
         private const val MIC_WARNING_HOLD_MS = 3_000L
+        private const val MIC_WARNING_MS = 2_000L
         const val ACTION_SHUTDOWN = "com.g2transcribe.SHUTDOWN"
         const val ACTION_CLEAR_SESSION = "com.g2transcribe.CLEAR_SESSION"
         const val ACTION_TOGGLE_PAUSE = "com.g2transcribe.TOGGLE_PAUSE"
@@ -131,6 +132,8 @@ class TranscribeService : LifecycleService() {
     private val pauseMessageRunnable = Runnable { showPauseMessage() }
     private val micCheckRunnable = Runnable { checkMicSound() }
     @Volatile private var micWarningOnGlasses = false
+    // Shown once per silence, so that muting on purpose is not nagged about.
+    private var micWarningShown = false
     @Volatile private var lastDisplayAt = 0L
     private var lastDoubleTapAt = 0L
 
@@ -291,6 +294,7 @@ class TranscribeService : LifecycleService() {
                 phoneMic = null
             }
             micWarning = ""
+            micWarningShown = false
         }
         // Also clears an engine error left over from before the pause.
         onConnectionState(if (glassesConnected) "CONNECTED" else "DISCONNECTED")
@@ -337,7 +341,8 @@ class TranscribeService : LifecycleService() {
     /**
      * Warns while the external or phone mic delivers a flat signal or none: muted, blocked
      * by Android, or dead. The glasses mic is left out; it has its own watchdog. Captions always
-     * win over the warning, and recognition is not touched.
+     * win over the warning, and recognition is not touched. The glasses show it once, briefly;
+     * the phone screen keeps it until sound returns.
      */
     private fun checkMicSound() {
         watchdog.postDelayed(micCheckRunnable, MIC_CHECK_INTERVAL_MS)
@@ -350,12 +355,15 @@ class TranscribeService : LifecycleService() {
             micWarning = if (silent) getString(R.string.status_mic_silent) else ""
             uiUpdateCallback?.invoke(statusLine(), "", false)
         }
-        if (silent && !micWarningOnGlasses && glassesConnected && now - lastDisplayAt > MIC_WARNING_HOLD_MS) {
+        if (silent && !micWarningShown && glassesConnected && now - lastDisplayAt > MIC_WARNING_HOLD_MS) {
             watchdog.removeCallbacks(displayClearRunnable)
+            micWarningShown = true
             micWarningOnGlasses = true
             try { sdk.displayText(micWarning) } catch (e: Exception) { Log.w(TAG, "mic warning: ${e.message}") }
-        } else if (!silent && micWarningOnGlasses) {
-            clearG2Display()
+            watchdog.postDelayed(displayClearRunnable, MIC_WARNING_MS)
+        } else if (!silent) {
+            micWarningShown = false
+            if (micWarningOnGlasses) clearG2Display()
         }
     }
 
