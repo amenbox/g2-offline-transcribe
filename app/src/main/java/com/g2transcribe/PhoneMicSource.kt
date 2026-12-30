@@ -5,6 +5,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.SystemClock
 import android.util.Log
 
 /**
@@ -23,6 +24,14 @@ class PhoneMicSource(
     @Volatile private var running = false
     private var thread: Thread? = null
     private var recorder: AudioRecord? = null
+
+    /**
+     * When the mic last delivered anything but digital silence (elapsedRealtime). A live mic in a
+     * quiet room still delivers a few units of noise; a muted Jabra, or a mic Android has blocked,
+     * delivers exact zeros, and a dead one nothing at all. Starts [START_GRACE_MS] in the future.
+     */
+    @Volatile var lastSoundAt = SystemClock.elapsedRealtime() + START_GRACE_MS
+        private set
 
     @SuppressLint("MissingPermission")
     fun start() {
@@ -58,6 +67,7 @@ class PhoneMicSource(
                     break
                 }
                 if (n <= 0) continue
+                if ((0 until n).any { buf[it] != 0.toByte() }) lastSoundAt = SystemClock.elapsedRealtime()
                 val out = if (n == buf.size) buf.copyOf() else buf.copyOf(n)
                 onPcm(out)
             }
@@ -77,6 +87,8 @@ class PhoneMicSource(
     }
 
     companion object {
+        // A mic that was just opened can deliver zeros for a moment.
+        private const val START_GRACE_MS = 3_000L
         private const val TAG = "PhoneMicSource"
         private const val SAMPLE_RATE = 16000
         private const val CHANNEL_CFG = AudioFormat.CHANNEL_IN_MONO

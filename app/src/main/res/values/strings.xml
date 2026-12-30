@@ -16,7 +16,7 @@
     <string name="pause_label">一時停止</string>
     <string name="resume_label">再開</string>
     <string name="display_resumed">再開しました</string>
-    <string name="notif_paused">一時停止中（マイクと認識を止めています）</string>
+    <string name="notif_paused">一時停止中（認識を止めています）</string>
     <string name="tile_label">文字起こしくん</string>
     <string name="tile_not_running">アプリを開く</string>
     <string name="stop_label">■ 停止</string>
@@ -73,6 +73,7 @@
     <string name="pref_mic_source_summary">G2 以外を選ぶと G2 は表示専用になります。外部マイクが見つからない間は本体マイクで拾います。</string>
     <string name="status_external_mic">集音: %1$s</string>
     <string name="status_external_mic_missing">集音: 本体マイク（外部マイク未接続）</string>
+    <string name="status_mic_silent">マイクの音が入っていません。マイクを確認してください</string>
     <string name="status_phone_mic_suffix"> (本体マイク)</string>
     <string name="restart_app">アプリを再起動</string>
     <string name="engine_switch_title">エンジン切替</string>

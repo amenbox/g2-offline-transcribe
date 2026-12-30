@@ -60,6 +60,10 @@ class TranscribeService : LifecycleService() {
         private const val DOUBLE_TAP_REPEAT_MS = 1_000L
         private const val PAUSE_MESSAGE_DELAY_MS = 300L
         private const val PAUSE_MESSAGE_MS = 2_000L
+        private const val MIC_CHECK_INTERVAL_MS = 500L
+        private const val MIC_SILENT_MS = 3_000L
+        // How long a caption or message stays before the mic warning may replace it.
+        private const val MIC_WARNING_HOLD_MS = 3_000L
         const val ACTION_SHUTDOWN = "com.g2transcribe.SHUTDOWN"
         const val ACTION_CLEAR_SESSION = "com.g2transcribe.CLEAR_SESSION"
         const val ACTION_TOGGLE_PAUSE = "com.g2transcribe.TOGGLE_PAUSE"
@@ -79,11 +83,12 @@ class TranscribeService : LifecycleService() {
         // Extra status shown after the connection state; empty when there is nothing to say.
         @Volatile private var micStatus = ""
         @Volatile private var delayStatus = ""
+        @Volatile private var micWarning = ""
         @Volatile private var connectTimeStatus = ""
 
         /** Connection state plus mic and recognition delay, for the phone screen. */
         fun statusLine(): String =
-            listOf(if (paused) "一時停止中" else "", connectionStatus, connectTimeStatus, micStatus, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
+            listOf(if (paused) "一時停止中" else "", connectionStatus, connectTimeStatus, micStatus, micWarning, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
 
         val transcriptHistory: MutableList<TranscriptEntry> =
             Collections.synchronizedList(mutableListOf())
@@ -102,6 +107,8 @@ class TranscribeService : LifecycleService() {
     private lateinit var speech: HaasSpeechEngine
     private lateinit var prefs: SharedPreferences
     private var phoneMic: PhoneMicSource? = null
+    // The mic phoneMic records from; null for the phone's own.
+    private var micDevice: AudioDeviceInfo? = null
     private var externalMic: ExternalMicRouter? = null
     // True when audio comes from the phone side (built-in or external mic), not the glasses.
     private var usePhoneMic = false
@@ -120,6 +127,9 @@ class TranscribeService : LifecycleService() {
     private val displayClearRunnable = Runnable { clearG2Display() }
     private val singleTapRunnable = Runnable { clearSession() }
     private val pauseMessageRunnable = Runnable { showPauseMessage() }
+    private val micCheckRunnable = Runnable { checkMicSound() }
+    @Volatile private var micWarningOnGlasses = false
+    @Volatile private var lastDisplayAt = 0L
     private var lastDoubleTapAt = 0L
 
     // The SDK sends the glasses a heartbeat every 5 s from a timer that stands still while the
@@ -172,6 +182,7 @@ class TranscribeService : LifecycleService() {
         usePhoneMic = useExternalMic || micSource == "phone"
         micStatus = ""
         delayStatus = ""
+        micWarning = ""
 
         HaasModelManager.deleteOldModels(applicationContext)
         startListening()
@@ -186,6 +197,19 @@ class TranscribeService : LifecycleService() {
 
     /** Creates the speech engine and opens the phone-side mic, if one is used. */
     private fun startListening() {
+        startEngine()
+
+        if (useExternalMic) {
+            externalMic = ExternalMicRouter(applicationContext) { onExternalMicChanged(it) }
+                .also { it.start() }
+        } else if (usePhoneMic) {
+            startPhoneMic(null)
+        }
+        if (usePhoneMic) watchdog.postDelayed(micCheckRunnable, MIC_CHECK_INTERVAL_MS)
+    }
+
+    /** A fresh engine each time: a stopped one may still be winding down its process. */
+    private fun startEngine() {
         speech = HaasSpeechEngine(applicationContext, object : HaasSpeechEngine.Listener {
             override fun onPartial(text: String) = onTranscription(text, false)
             override fun onFinal(text: String) = onTranscription(text, true)
@@ -204,17 +228,11 @@ class TranscribeService : LifecycleService() {
             }
         })
         speech.start()
-
-        if (useExternalMic) {
-            externalMic = ExternalMicRouter(applicationContext) { onExternalMicChanged(it) }
-                .also { it.start() }
-        } else if (usePhoneMic) {
-            startPhoneMic(null)
-        }
     }
 
     /** Releases the mic and the speech engine, including the memory its model takes. */
     private fun stopListening() {
+        watchdog.removeCallbacks(micCheckRunnable)
         externalMic?.stop()
         externalMic = null
         phoneMic?.stop()
@@ -250,16 +268,27 @@ class TranscribeService : LifecycleService() {
         if (paused == value) return
         Log.d(TAG, if (value) "pausing" else "resuming")
         paused = value
-        micStatus = ""
         delayStatus = ""
+        // The speech engine stops to save battery, but an external mic stays open: closing it
+        // puts a Jabra back into mute, and then a resume heard nothing until its button was pressed.
+        // Its audio is dropped while paused. The phone's own mic has no such problem and is closed.
         if (value) {
-            stopListening()
             watchdog.removeCallbacks(pcmWatchdogRunnable)
             lastEntryFinalized = true
+            speech.stop()
+            if (micDevice == null) {
+                phoneMic?.stop()
+                phoneMic = null
+            }
+            micWarning = ""
         }
         // Also clears an engine error left over from before the pause.
         onConnectionState(if (glassesConnected) "CONNECTED" else "DISCONNECTED")
-        if (!value) startListening()
+        if (!value) {
+            startEngine()
+            if (usePhoneMic && phoneMic == null) startPhoneMic(micDevice)
+        }
+        micWarningOnGlasses = false
         if (glassesConnected) {
             applyGlassesMic()
             // The SDK redraws an empty page right after reporting a double tap, so wait for that.
@@ -283,7 +312,36 @@ class TranscribeService : LifecycleService() {
 
     private fun startPhoneMic(device: AudioDeviceInfo?) {
         phoneMic?.stop()
-        phoneMic = PhoneMicSource(device) { pcm -> speech.acceptAudio(pcm) }.also { it.start() }
+        phoneMic = null
+        micDevice = device
+        if (paused && device == null) return // Opened on resume
+        phoneMic = PhoneMicSource(device) { pcm -> if (!paused) speech.acceptAudio(pcm) }.also { it.start() }
+    }
+
+    // ---- No sound from the mic ----
+
+    /**
+     * Warns while the external or phone mic delivers nothing but digital silence: muted, blocked
+     * by Android, or dead. The glasses mic is left out; it has its own watchdog. Captions always
+     * win over the warning, and recognition is not touched.
+     */
+    private fun checkMicSound() {
+        watchdog.postDelayed(micCheckRunnable, MIC_CHECK_INTERVAL_MS)
+        if (paused) return
+        val now = SystemClock.elapsedRealtime()
+        val silent = phoneMic?.let { now - it.lastSoundAt > MIC_SILENT_MS } ?: false
+        if (silent != micWarning.isNotEmpty()) {
+            Log.i(TAG, if (silent) "no sound from the mic" else "mic delivers sound again")
+            micWarning = if (silent) getString(R.string.status_mic_silent) else ""
+            uiUpdateCallback?.invoke(statusLine(), "", false)
+        }
+        if (silent && !micWarningOnGlasses && glassesConnected && now - lastDisplayAt > MIC_WARNING_HOLD_MS) {
+            watchdog.removeCallbacks(displayClearRunnable)
+            micWarningOnGlasses = true
+            try { sdk.displayText(micWarning) } catch (e: Exception) { Log.w(TAG, "mic warning: ${e.message}") }
+        } else if (!silent && micWarningOnGlasses) {
+            clearG2Display()
+        }
     }
 
     /** Switches to the external mic, or to the phone's own while none is connected. */
@@ -472,6 +530,7 @@ class TranscribeService : LifecycleService() {
     }
 
     private fun showPauseMessage() {
+        noteDisplay()
         try {
             sdk.displayText(getString(if (paused) R.string.status_paused else R.string.display_resumed))
             watchdog.removeCallbacks(displayClearRunnable)
@@ -479,7 +538,14 @@ class TranscribeService : LifecycleService() {
         } catch (e: Exception) { Log.w(TAG, "pause display: ${e.message}") }
     }
 
+    /** Something other than the mic warning is about to be shown on the glasses. */
+    private fun noteDisplay() {
+        lastDisplayAt = SystemClock.elapsedRealtime()
+        micWarningOnGlasses = false
+    }
+
     private fun clearG2Display() {
+        micWarningOnGlasses = false
         try { sdk.clearDisplay() } catch (_: Exception) {}
     }
 
@@ -494,6 +560,7 @@ class TranscribeService : LifecycleService() {
             val nowConnected = glasses.connected
             if (nowConnected && !glassesConnected) {
                 glassesConnected = true
+                noteDisplay()
                 wakeLock.acquire()
                 needsCaseReset = false
                 watchdog.removeCallbacks(connectRunnable)
@@ -517,6 +584,7 @@ class TranscribeService : LifecycleService() {
                 // timer take it away so the display is ready for transcription.
                 val appName = getString(R.string.app_name)
                 watchdog.postDelayed({
+                    noteDisplay()
                     try {
                         sdk.displayText(appName)
                         scheduleDisplayClear()
@@ -569,7 +637,7 @@ class TranscribeService : LifecycleService() {
         closeLogFile()
         if (prefs.getBoolean("save_log", false)) openLogFile()
         watchdog.removeCallbacks(displayClearRunnable)
-        try { sdk.clearDisplay() } catch (_: Exception) {}
+        clearG2Display()
         clearTranscriptCallback?.invoke()
         uiUpdateCallback?.invoke(statusLine(), "", false)
     }
@@ -593,6 +661,7 @@ class TranscribeService : LifecycleService() {
             lastEntryFinalized = isFinal
         }
 
+        noteDisplay()
         try {
             sdk.displayText(text)
             scheduleDisplayClear()
