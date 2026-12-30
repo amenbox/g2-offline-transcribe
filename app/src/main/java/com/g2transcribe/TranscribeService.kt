@@ -84,11 +84,12 @@ class TranscribeService : LifecycleService() {
         @Volatile private var micStatus = ""
         @Volatile private var delayStatus = ""
         @Volatile private var micWarning = ""
+        @Volatile private var micLevels = "" // Investigation build only
         @Volatile private var connectTimeStatus = ""
 
         /** Connection state plus mic and recognition delay, for the phone screen. */
         fun statusLine(): String =
-            listOf(if (paused) "一時停止中" else "", connectionStatus, connectTimeStatus, micStatus, micWarning, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
+            listOf(if (paused) "一時停止中" else "", connectionStatus, connectTimeStatus, micStatus, micWarning, micLevels, delayStatus).filter { it.isNotEmpty() }.joinToString("\n")
 
         val transcriptHistory: MutableList<TranscriptEntry> =
             Collections.synchronizedList(mutableListOf())
@@ -109,6 +110,7 @@ class TranscribeService : LifecycleService() {
     private var phoneMic: PhoneMicSource? = null
     // The mic phoneMic records from; null for the phone's own.
     private var micDevice: AudioDeviceInfo? = null
+    private var levelLog: MicLevelLog? = null
     private var externalMic: ExternalMicRouter? = null
     // True when audio comes from the phone side (built-in or external mic), not the glasses.
     private var usePhoneMic = false
@@ -183,6 +185,11 @@ class TranscribeService : LifecycleService() {
         micStatus = ""
         delayStatus = ""
         micWarning = ""
+        micLevels = ""
+        if (usePhoneMic) levelLog = MicLevelLog(applicationContext) { summary ->
+            micLevels = summary
+            watchdog.post { uiUpdateCallback?.invoke(statusLine(), "", false) }
+        }
 
         HaasModelManager.deleteOldModels(applicationContext)
         startListening()
@@ -238,6 +245,8 @@ class TranscribeService : LifecycleService() {
         phoneMic?.stop()
         phoneMic = null
         speech.stop()
+        levelLog?.close()
+        levelLog = null
     }
 
     // ---- Temple gestures ----
@@ -268,6 +277,7 @@ class TranscribeService : LifecycleService() {
         if (paused == value) return
         Log.d(TAG, if (value) "pausing" else "resuming")
         paused = value
+        levelLog?.event(if (value) "一時停止" else "再開")
         delayStatus = ""
         // The speech engine stops to save battery, but an external mic stays open: closing it
         // puts a Jabra back into mute, and then a resume heard nothing until its button was pressed.
@@ -315,7 +325,11 @@ class TranscribeService : LifecycleService() {
         phoneMic = null
         micDevice = device
         if (paused && device == null) return // Opened on resume
-        phoneMic = PhoneMicSource(device) { pcm -> if (!paused) speech.acceptAudio(pcm) }.also { it.start() }
+        phoneMic = PhoneMicSource(device) { pcm ->
+            levelLog?.add(pcm)
+            if (!paused) speech.acceptAudio(pcm)
+        }.also { it.start() }
+        levelLog?.event("マイクを開いた: ${device?.productName ?: "本体"}")
     }
 
     // ---- No sound from the mic ----
@@ -331,6 +345,7 @@ class TranscribeService : LifecycleService() {
         val now = SystemClock.elapsedRealtime()
         val silent = phoneMic?.let { now - it.lastSoundAt > MIC_SILENT_MS } ?: false
         if (silent != micWarning.isNotEmpty()) {
+            levelLog?.event(if (silent) "警告を出す（G2接続=$glassesConnected）" else "警告を消す")
             Log.i(TAG, if (silent) "no sound from the mic" else "mic delivers sound again")
             micWarning = if (silent) getString(R.string.status_mic_silent) else ""
             uiUpdateCallback?.invoke(statusLine(), "", false)
