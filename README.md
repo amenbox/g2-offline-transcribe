@@ -106,6 +106,6 @@ MIT License — [LICENSE](LICENSE) を参照。
 ### 利用しているサードパーティ
 
 - [Mentra Bluetooth SDK](https://github.com/Mentra-Community/MentraOS)（MIT License, © Mentra Community）
-- [Haas-ASR / Haas-ja-v1.5](https://github.com/third-intelligence/Haas-ASR)（Apache-2.0, Third Intelligence）と [ggml](https://github.com/ggml-org/ggml)（MIT License）
+- [Haas-ASR / Haas-ja-v1.5](https://github.com/third-intelligence/Haas-ASR)（Apache-2.0, Third Intelligence）と [ggml](https://github.com/ggml-org/ggml)（MIT License）。`haas-gguf` は、字幕の更新間隔をアプリから変えられるように一部変更しています（変更箇所は [tools/build-haas-gguf.sh](tools/build-haas-gguf.sh)）。モデルは変更していません
 - [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0。Mentra SDK が参照するクラスのみ）
 - AndroidX / Kotlin / OkHttp / Gson 他、各々のオープンソースライセンス
